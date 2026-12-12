@@ -11,7 +11,7 @@ struct Rs2FfpProgram;
 using Rs2FfpProgramHandle = const Rs2FfpProgram *;
 
 // Intern GLSL 330 core sources for a packed rs2_ffp_shader_key (#80 / #88).
-// key == 0 (unknown / FVF_S) or a key whose FVF index is not 0..7 fails.
+// key == 0 (unknown FVF) or an out-of-range FVF index fails.
 bool rs2_ffp_program_for_key(std::uint64_t key, Rs2FfpProgramHandle *out);
 
 std::uint64_t rs2_ffp_program_key(Rs2FfpProgramHandle handle);

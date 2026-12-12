@@ -1,6 +1,7 @@
 // Path join / list / fullpath self-test (#32, case policy #41). Does not link CSaveFile.
 
 #include "path.h"
+#include "layout_path.h"
 
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,78 @@ const int kSkip = 77;
 bool expect(bool ok, const char *label) {
 	if (!ok) std::fprintf(stderr, "self-test: %s\n", label);
 	return ok;
+}
+
+bool layout_names(const std::filesystem::path &tmp) {
+	namespace fs = std::filesystem;
+	const auto base = tmp / u8"\u65e5\u672c";
+	const auto dir = base / "Layout";
+	fs::create_directories(dir);
+	const char sora[] = "\x83\x5c\x83\x89.rs2";
+	const auto native = dir / u8"\u30bd\u30e9.rs2";
+	char path[RS2_PATH_MAX];
+	if (!expect(rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", sora) &&
+	            fs::path(path) == native, "CP932 trail 0x5c and UTF-8 base")) return false;
+	FILE *f = rs2_fopen(path, "wb");
+	if (!expect(f != nullptr, "create Japanese layout")) return false;
+	std::fputs("S", f);
+	std::fclose(f);
+
+	{
+		Rs2LayoutWriter interrupted(path);
+		if (!interrupted.stream()) return false;
+		std::fputs("partial", interrupted.stream());
+	}
+	if (!expect(std::ifstream(native).get() == 'S' &&
+	            std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1,
+	            "abandoning a save keeps the old file and removes staging data")) return false;
+	{
+		Rs2LayoutWriter first(path);
+		if (!first.stream()) return false;
+		std::fputs("unconfirmed", first.stream());
+		if (!expect(first.commit(false) == Rs2LayoutRename::Exists &&
+		            std::ifstream(native).get() == 'S', "no unconfirmed overwrite")) return false;
+	}
+	{
+		Rs2LayoutWriter writer(path);
+		if (!writer.stream()) return false;
+		std::fputs("Saved", writer.stream());
+		if (!expect(fs::file_size(native) == 1 &&
+		            writer.commit(true) == Rs2LayoutRename::Renamed &&
+		            fs::file_size(native) == 5, "publish completed file on commit")) return false;
+	}
+	{
+		Rs2LayoutWriter blocked(dir.c_str());
+		if (!blocked.stream()) return false;
+		if (!expect(blocked.commit(true) == Rs2LayoutRename::Failed &&
+		            fs::is_directory(dir), "report a failed rename")) return false;
+	}
+
+	std::ofstream(dir / u8"\U0001f686.rs2") << "unsupported";
+	std::vector<std::string> names;
+	if (!expect(rs2_list_layouts(dir.c_str(), &names) && names.size() == 1 && names[0] == sora,
+	            "list only layouts with reversible CP932 basenames")) return false;
+	if (!expect(rs2_layout_path(path, sizeof(path), dir.c_str(), nullptr, names[0].c_str()) &&
+	            std::ifstream(path).get() == 'S', "open listed Japanese layout")) return false;
+
+	for (auto invalid : {"", "..", "../bad.rs2", "\x83\x5c\\bad.rs2", "C:bad.rs2", "\x83"}) {
+		if (!expect(!rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", invalid),
+		            "reject invalid basename")) return false;
+	}
+	if (!expect(!rs2_layout_path(path, 4, base.c_str(), "Layout", sora),
+	            "reject truncated path")) return false;
+
+	std::ofstream(dir / "Other.rs2") << "O";
+	if (!expect(rs2_rename_layout(base.c_str(), "Layout", sora, "") == Rs2LayoutRename::Failed &&
+	            rs2_rename_layout(base.c_str(), "Layout", sora, "Other.rs2") == Rs2LayoutRename::Exists &&
+	            std::ifstream(native).get() == 'S' && std::ifstream(dir / "Other.rs2").get() == 'O',
+	            "invalid or existing rename target preserves both files")) return false;
+	if (!expect(rs2_rename_layout(base.c_str(), "Layout", "Other.rs2", "\x83\x5c.rs2") ==
+	                Rs2LayoutRename::Renamed && !fs::exists(dir / "Other.rs2") &&
+	            std::ifstream(dir / u8"\u30bd.rs2").get() == 'O',
+	            "rename to CP932 basename")) return false;
+	return expect(rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", sora) &&
+	              rs2_remove(path) == 0 && !fs::exists(native), "delete Japanese layout");
 }
 
 int self_test() {
@@ -108,6 +181,9 @@ int self_test() {
 	FILE *wrong = rs2_fopen(probe_wrong, "rb");
 	const bool fs_case_insensitive = (wrong != nullptr);
 	if (wrong) std::fclose(wrong);
+	if (!expect(rs2_asset_fullpath(full, "layout/CASEprobe.txt", sizeof(full)) &&
+	            std::ifstream(full).get() == 'p', "plugin paths accept case differences in each component"))
+		return 1;
 	if (!fs_case_insensitive) {
 		if (!expect(rs2_fopen(probe_wrong, "rb") == nullptr,
 		            "strict fopen rejects wrong case on case-sensitive FS"))
@@ -115,10 +191,16 @@ int self_test() {
 		if (!expect(rs2_chdir("layout") != 0,
 		            "strict chdir rejects wrong case on case-sensitive FS"))
 			return 1;
+		std::ofstream(tmp / "Layout" / "CaseProbe.TXT") << "alternate";
+		if (!expect(!rs2_asset_fullpath(full, "Layout/caseprobe.txt", sizeof(full)) &&
+		            rs2_asset_fullpath(full, "Layout/CaseProbe.TXT", sizeof(full)) &&
+		            std::ifstream(full).get() == 'a', "only an exact spelling resolves ambiguous assets"))
+			return 1;
 	}
 
+	bool ok = layout_names(tmp);
 	std::filesystem::remove_all(tmp, ec);
-	return 0;
+	return ok ? 0 : 1;
 }
 
 int list_distribution(const char *root) {

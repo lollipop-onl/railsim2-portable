@@ -83,6 +83,11 @@ bool check(const char *label, const char *name, unsigned long long want) {
 
 int self_test() {
 	int failures = 0;
+	CTexList textures;
+	if (textures.Get(FALSE, std::string(_MAX_PATH + 1, 'x').c_str(), 0, 1)) {
+		std::fprintf(stderr, "tex_trans: accepted an oversized path\n");
+		++failures;
+	}
 	for (const Case &c : kCases) {
 		if (!check(c.label, c.name, c.want)) ++failures;
 	}

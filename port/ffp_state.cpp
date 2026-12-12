@@ -4,6 +4,9 @@
 
 #include "ffp_fvf.h"
 
+#include <d3dx8.h>
+
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -21,6 +24,11 @@ void apply_init_defaults(Rs2FfpSnapshot *s) {
 	s->rs.zenable = TRUE;
 	s->rs.zwrite = TRUE;
 	s->rs.zfunc = D3DCMP_LESSEQUAL;
+	s->rs.stencilenable = FALSE;
+	s->rs.stencilfunc = D3DCMP_ALWAYS;
+	s->rs.stencilref = 0;
+	s->rs.stencilmask = s->rs.stencilwritemask = 0xffffffffu;
+	s->rs.stencilfail = s->rs.stencilzfail = s->rs.stencilpass = D3DSTENCILOP_KEEP;
 	s->rs.alphatest = FALSE;
 	s->rs.alphafunc = D3DCMP_ALWAYS;
 	s->rs.alpharef = 0;
@@ -75,6 +83,7 @@ void apply_init_defaults(Rs2FfpSnapshot *s) {
 	    s->material.diffuse[3] = 1.0f;
 	s->material.ambient[0] = s->material.ambient[1] = s->material.ambient[2] =
 	    s->material.ambient[3] = 1.0f;
+	s->light = {};
 }
 
 struct InitOnce {
@@ -111,12 +120,133 @@ unsigned fvf_index(DWORD fvf) {
 		return 6;
 	case RS2_FVF_NX2:
 		return 7;
+	case RS2_FVF_S:
+		return 8;
 	default:
 		return 0xF;
 	}
 }
 
+bool compare_func(DWORD cmp, Rs2FfpDepthFunc *out) {
+	switch (cmp) {
+	case D3DCMP_LESSEQUAL:
+		*out = RS2_FFP_DEPTH_LEQUAL;
+		return true;
+	case D3DCMP_ALWAYS:
+		*out = RS2_FFP_DEPTH_ALWAYS;
+		return true;
+	default:
+		return false;
+	}
+}
+
+bool stencil_op(DWORD op, Rs2FfpStencilOp *out) {
+	switch (op) {
+	case D3DSTENCILOP_KEEP: *out = RS2_FFP_STENCIL_KEEP; return true;
+	case D3DSTENCILOP_REPLACE: *out = RS2_FFP_STENCIL_REPLACE; return true;
+	case D3DSTENCILOP_INCR: *out = RS2_FFP_STENCIL_INCR_WRAP; return true;
+	case D3DSTENCILOP_DECR: *out = RS2_FFP_STENCIL_DECR_WRAP; return true;
+	default: return false;
+	}
+}
+
+bool blend_factor(DWORD blend, Rs2FfpBlendFactor *out) {
+	switch (blend) {
+	case D3DBLEND_ZERO:
+		*out = RS2_FFP_BLEND_ZERO;
+		return true;
+	case D3DBLEND_ONE:
+		*out = RS2_FFP_BLEND_ONE;
+		return true;
+	case D3DBLEND_SRCALPHA:
+		*out = RS2_FFP_BLEND_SRC_ALPHA;
+		return true;
+	case D3DBLEND_INVSRCALPHA:
+		*out = RS2_FFP_BLEND_ONE_MINUS_SRC_ALPHA;
+		return true;
+	default:
+		return false;
+	}
+}
+
 }  // namespace
+
+bool rs2_ffp_raster_state(const Rs2FfpRs &rs, const D3DVIEWPORT8 &viewport,
+                          unsigned target_w, unsigned target_h, Rs2FfpRaster *out) {
+	if (!out || target_w == 0 || target_h == 0) return false;
+	Rs2FfpRaster r{};
+
+	r.depth_test = rs.zenable != FALSE;
+	r.depth_func = RS2_FFP_DEPTH_LEQUAL;
+	if (r.depth_test && !compare_func(rs.zfunc, &r.depth_func)) {
+		(void)unknown_fail("D3DRS_ZFUNC", rs.zfunc);
+		return false;
+	}
+	r.depth_write = rs.zwrite != FALSE;
+
+	r.stencil_test = rs.stencilenable != FALSE;
+	if (r.stencil_test) {
+		if (!compare_func(rs.stencilfunc, &r.stencil_func) ||
+		    !stencil_op(rs.stencilfail, &r.stencil_fail) ||
+		    !stencil_op(rs.stencilzfail, &r.stencil_zfail) ||
+		    !stencil_op(rs.stencilpass, &r.stencil_pass)) return false;
+		r.stencil_ref = static_cast<unsigned>(rs.stencilref);
+		r.stencil_mask = static_cast<unsigned>(rs.stencilmask);
+		r.stencil_write_mask = static_cast<unsigned>(rs.stencilwritemask);
+	}
+
+	r.blend = rs.alphablend != FALSE;
+	r.blend_src = RS2_FFP_BLEND_ONE;
+	r.blend_dst = RS2_FFP_BLEND_ZERO;
+	if (r.blend && (!blend_factor(rs.srcblend, &r.blend_src) ||
+	                !blend_factor(rs.destblend, &r.blend_dst))) {
+		(void)unknown_fail("D3DRS_SRCBLEND/DESTBLEND", (rs.srcblend << 8) | rs.destblend);
+		return false;
+	}
+
+	// The GL viewport below flips y so the image lands the same way up as in
+	// D3D. Winding is judged on that image, so D3D's clockwise front stays
+	// clockwise in GL; flipping it here as well would cull the front faces.
+	r.front_face = RS2_FFP_WINDING_CW;
+	r.cull_face = RS2_FFP_FACE_BACK;
+	switch (rs.cullmode) {
+	case D3DCULL_NONE:
+		r.cull = false;
+		break;
+	case D3DCULL_CCW:
+		r.cull = true;
+		r.cull_face = RS2_FFP_FACE_BACK;
+		break;
+	case D3DCULL_CW:
+		r.cull = true;
+		r.cull_face = RS2_FFP_FACE_FRONT;
+		break;
+	default:
+		(void)unknown_fail("D3DRS_CULLMODE", rs.cullmode);
+		return false;
+	}
+
+	if (viewport.Width == 0 || viewport.Height == 0) {
+		r.d3d_x = 0;
+		r.d3d_y = 0;
+		r.width = target_w;
+		r.height = target_h;
+		r.depth_near = 0.0f;
+		r.depth_far = 1.0f;
+	} else {
+		r.d3d_x = viewport.X;
+		r.d3d_y = viewport.Y;
+		r.width = viewport.Width;
+		r.height = viewport.Height;
+		r.depth_near = viewport.MinZ;
+		r.depth_far = viewport.MaxZ;
+	}
+	r.gl_x = static_cast<int>(r.d3d_x);
+	r.gl_y = static_cast<int>(target_h) - static_cast<int>(r.d3d_y + r.height);
+
+	*out = r;
+	return true;
+}
 
 void rs2_ffp_state_reset() { apply_init_defaults(&g_snap); }
 
@@ -150,6 +280,30 @@ HRESULT rs2_ffp_set_render_state(D3DRENDERSTATETYPE type, DWORD value) {
 		return S_OK;
 	case D3DRS_ZFUNC:
 		g_snap.rs.zfunc = value;
+		return S_OK;
+	case D3DRS_STENCILENABLE:
+		g_snap.rs.stencilenable = value;
+		return S_OK;
+	case D3DRS_STENCILFUNC:
+		g_snap.rs.stencilfunc = value;
+		return S_OK;
+	case D3DRS_STENCILREF:
+		g_snap.rs.stencilref = value;
+		return S_OK;
+	case D3DRS_STENCILMASK:
+		g_snap.rs.stencilmask = value;
+		return S_OK;
+	case D3DRS_STENCILWRITEMASK:
+		g_snap.rs.stencilwritemask = value;
+		return S_OK;
+	case D3DRS_STENCILFAIL:
+		g_snap.rs.stencilfail = value;
+		return S_OK;
+	case D3DRS_STENCILZFAIL:
+		g_snap.rs.stencilzfail = value;
+		return S_OK;
+	case D3DRS_STENCILPASS:
+		g_snap.rs.stencilpass = value;
 		return S_OK;
 	case D3DRS_ALPHATESTENABLE:
 		g_snap.rs.alphatest = value;
@@ -227,6 +381,30 @@ HRESULT rs2_ffp_get_render_state(D3DRENDERSTATETYPE type, DWORD *value) {
 		return S_OK;
 	case D3DRS_ZFUNC:
 		*value = g_snap.rs.zfunc;
+		return S_OK;
+	case D3DRS_STENCILENABLE:
+		*value = g_snap.rs.stencilenable;
+		return S_OK;
+	case D3DRS_STENCILFUNC:
+		*value = g_snap.rs.stencilfunc;
+		return S_OK;
+	case D3DRS_STENCILREF:
+		*value = g_snap.rs.stencilref;
+		return S_OK;
+	case D3DRS_STENCILMASK:
+		*value = g_snap.rs.stencilmask;
+		return S_OK;
+	case D3DRS_STENCILWRITEMASK:
+		*value = g_snap.rs.stencilwritemask;
+		return S_OK;
+	case D3DRS_STENCILFAIL:
+		*value = g_snap.rs.stencilfail;
+		return S_OK;
+	case D3DRS_STENCILZFAIL:
+		*value = g_snap.rs.stencilzfail;
+		return S_OK;
+	case D3DRS_STENCILPASS:
+		*value = g_snap.rs.stencilpass;
 		return S_OK;
 	case D3DRS_ALPHATESTENABLE:
 		*value = g_snap.rs.alphatest;
@@ -417,9 +595,50 @@ HRESULT rs2_ffp_set_material(const void *material) {
 	return S_OK;
 }
 
+HRESULT rs2_ffp_set_light(DWORD index, const D3DLIGHT8 *light) {
+	if (index != 0 || !light || light->Type != D3DLIGHT_DIRECTIONAL)
+		return D3DERR_INVALIDCALL;
+	const auto &d = light->Direction;
+	const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+	if (!(len > 0) || !std::isfinite(len)) return D3DERR_INVALIDCALL;
+	auto &sun = g_snap.light;
+	sun.to_light[0] = -d.x / len;
+	sun.to_light[1] = -d.y / len;
+	sun.to_light[2] = -d.z / len;
+	const auto rgb = [](float *out, const D3DCOLORVALUE &c) {
+		out[0] = c.r;
+		out[1] = c.g;
+		out[2] = c.b;
+	};
+	rgb(sun.diffuse, light->Diffuse);
+	rgb(sun.specular, light->Specular);
+	rgb(sun.ambient, light->Ambient);
+	return S_OK;
+}
+
+HRESULT rs2_ffp_light_enable(DWORD index, BOOL enabled) {
+	if (index != 0) return D3DERR_INVALIDCALL;
+	g_snap.light.enabled = enabled != FALSE;
+	return S_OK;
+}
+
+Rs2FfpFog rs2_ffp_linear_fog(const Rs2FfpRs &rs) {
+	const bool table = rs.fogtablemode == D3DFOG_LINEAR;
+	if (!rs.fogenable || (!table && rs.fogvertexmode != D3DFOG_LINEAR)) return {};
+	const auto distance = [](DWORD value) {
+		const std::uint32_t bits = static_cast<std::uint32_t>(value);
+		float f;
+		std::memcpy(&f, &bits, sizeof(f));
+		return f;
+	};
+	const float start = distance(rs.fogstart), end = distance(rs.fogend);
+	if (!(end > start) || !std::isfinite(start) || !std::isfinite(end)) return {};
+	return {start, end, table};
+}
+
 std::uint64_t rs2_ffp_shader_key(DWORD fvf) {
 	const unsigned idx = fvf_index(fvf);
-	if (idx > 7) return 0;
+	if (idx == 0xF) return 0;
 
 	const Rs2FfpRs &rs = g_snap.rs;
 	const Rs2FfpTexStage &s0 = g_snap.stage[0];

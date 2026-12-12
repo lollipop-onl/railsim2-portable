@@ -1,5 +1,7 @@
 //	Copyright (c) 2002 Midikyou
 
+#include "../port/rs2_audio.h"
+
 using namespace std;
 
 #define FX_DRY			-1
@@ -16,6 +18,7 @@ using namespace std;
 class CWave{
 	//	コピーコンストラクタ封印
 	CWave& operator = (const CWave&){return *this;}
+	Rs2AudioSource m_source;
 	BOOL CreateBuffer(LPWAVEFORMATEX pFmt, DWORD len);
 public:
 	LPSNDBUF	m_pSB;			//	セカンダリバッファ

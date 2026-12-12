@@ -29,7 +29,7 @@ bool probe_iconv_names() {
 	return false;
 }
 
-std::string iconv_convert(const char *to, const char *from, const char *in) {
+std::string iconv_convert(const char *to, const char *from, const char *in, bool *lossless = nullptr) {
 	if (!in) in = "";
 	iconv_t cd = iconv_open(to, from);
 	if (cd == (iconv_t)-1) return std::string(in);
@@ -46,6 +46,7 @@ std::string iconv_convert(const char *to, const char *from, const char *in) {
 	}
 	iconv_close(cd);
 	if (n == (size_t)-1 || inleft != 0) return std::string(in);
+	if (lossless) *lossless = n == 0;
 	out.resize(out.size() - outleft);
 	return out;
 }
@@ -73,6 +74,14 @@ std::string rs2_utf8_to_cp932(const char *utf8) {
 	if (!utf8) return std::string();
 	if (!probe_iconv_names()) return std::string(utf8);
 	return iconv_convert(g_cp932_name, g_utf8_name, utf8);
+}
+
+std::string rs2_utf8_to_cp932_lossless(const char *utf8) {
+	if (!utf8 || !probe_iconv_names()) return {};
+	bool ok = false;
+	auto bytes = iconv_convert(g_cp932_name, g_utf8_name, utf8, &ok);
+	if (!ok || rs2_cp932_to_utf8(bytes.c_str()) != utf8) return {};
+	return bytes;
 }
 
 int rs2_text_icmp(const char *a, const char *b) {

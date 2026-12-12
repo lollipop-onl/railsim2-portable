@@ -70,6 +70,8 @@ struct FvfCase {
 };
 
 const FvfCase kCases[] = {
+    {RS2_FVF_S, 12, RS2_FFP_ATTR_POSITION, 0, RS2_FFP_ABSENT, RS2_FFP_ABSENT,
+     RS2_FFP_ABSENT, RS2_FFP_ABSENT, RS2_FFP_ABSENT},
     {RS2_FVF_TL, sizeof(VtxTL),
      RS2_FFP_ATTR_POSITION | RS2_FFP_ATTR_RHW | RS2_FFP_ATTR_DIFFUSE, 0, 12,
      RS2_FFP_ABSENT, 16, RS2_FFP_ABSENT, RS2_FFP_ABSENT},
@@ -119,9 +121,6 @@ bool layouts_ok() {
 		            "offsets"))
 			return false;
 	}
-	if (!expect(!rs2_ffp_is_closed(RS2_FVF_S) && rs2_ffp_stride(RS2_FVF_S) == 0,
-	            "FVF_S deferred"))
-		return false;
 	if (!expect(!rs2_ffp_layout(0x1234u, nullptr) && rs2_ffp_stride(0x1234u) == 0,
 	            "unknown fvf"))
 		return false;
@@ -144,7 +143,7 @@ bool vb_roundtrip_ok() {
 	// FAILED(), not "!= S_OK": this doubles as the assertion that HRESULT is
 	// still 32 bits. It was long until #152, which on LP64 left E_FAIL positive
 	// and FAILED() answering false for every error this tree can return.
-	if (!expect(FAILED(rs2_ffp_vb_create(sizeof(src), RS2_FVF_S, &vb)), "vb reject S"))
+	if (!expect(FAILED(rs2_ffp_vb_create(sizeof(src), 0, &vb)), "vb reject missing FVF"))
 		return false;
 	if (!expect(rs2_ffp_vb_create(sizeof(src), RS2_FVF_NX, &vb) == S_OK && vb,
 	            "vb create"))
@@ -154,6 +153,12 @@ bool vb_roundtrip_ok() {
 		return false;
 
 	void *p = nullptr;
+	if (!expect(FAILED(rs2_ffp_vb_lock(vb, 1, ~0u, &p, 0)) && !p &&
+	                FAILED(rs2_ffp_vb_lock(vb, sizeof(src), 0, &p, 0)) && !p,
+	            "lock rejects a wrapped end or empty range")) {
+		rs2_ffp_vb_release(vb);
+		return false;
+	}
 	if (!expect(rs2_ffp_vb_lock(vb, 0, 0, &p, 0) == S_OK && p, "lock")) {
 		rs2_ffp_vb_release(vb);
 		return false;
@@ -184,10 +189,19 @@ bool up_record_ok() {
 	rs2_ffp_up_reset();
 	VtxTL verts[2] = {{0, 0, 0, 1, 0xFFFFFFFFu}, {10, 5, 0, 1, 0xFF00FF00u}};
 
-	if (!expect(rs2_ffp_set_fvf(RS2_FVF_S) != S_OK, "set FVF_S")) return false;
+	if (!expect(rs2_ffp_set_fvf(RS2_FVF_S) == S_OK, "set FVF_S")) return false;
 	if (!expect(rs2_ffp_set_fvf(RS2_FVF_TL) == S_OK, "set FVF_TL")) return false;
 	if (!expect(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 1, verts, 99) != S_OK,
 	            "bad stride"))
+		return false;
+	if (!expect(FAILED(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 0x80000001u,
+	                                            verts, sizeof(VtxTL))) &&
+	                FAILED(rs2_ffp_draw_primitive_up(D3DPT_TRIANGLEFAN, ~0u,
+	                                                verts, sizeof(VtxTL))) &&
+	                FAILED(rs2_ffp_draw_primitive_up(D3DPT_POINTLIST, 0x40000001u,
+	                                                verts, sizeof(VtxTL))) &&
+	                rs2_ffp_up_count() == 0,
+	            "overflow in vertex count or byte count cannot wrap to a small draw"))
 		return false;
 	if (!expect(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 1, verts, sizeof(VtxTL)) ==
 	                S_OK,

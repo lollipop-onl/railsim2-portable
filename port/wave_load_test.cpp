@@ -1,6 +1,6 @@
 #define RS2_PATH_NO_FOPEN_WRAP 1
 // CWave::Load field mapping vs the #81 PCM table. Play records intern handle (#96).
-// No OpenAL / no sound.cpp.
+// Exercise the game wrappers without an OpenAL device.
 
 #include "headers.h"
 #include "debug.h"
@@ -9,9 +9,11 @@
 #include "wave.h"
 #include "wav_pcm.h"
 #include "rs2_audio.h"
+#include "path.h"
 
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <vector>
@@ -21,7 +23,8 @@ SYSVALUE_W svw;
 
 void Debug(LPCTSTR, ...) {}
 void DebugHL() {}
-void PrimaryBufferVerify() {}
+static bool disable_3d = false;
+BOOL CheckArguments(LPCSTR arg) { return disable_3d && std::strcmp(arg, "/3ds") == 0; }
 
 namespace {
 
@@ -58,7 +61,20 @@ int self_test() {
 	}
 
 	rs2_audio_backend_reset();
-	svs.pDS = NULL;
+	if (!InitDirectSound() || svs.pDS || rs2_audio_is_open() || !svs.f3D) {
+		std::fprintf(stderr, "wave_load: recording fallback failed\n");
+		return 1;
+	}
+	SetMasterVolume(-2000);
+	SetListenerSens(10);
+	SetListenerPos(VEC3(1, 2, 3));
+	SetListenerDir(VEC3(1, 0, 0), VEC3(0, 1, 0));
+	const auto *listener = rs2_audio_stub_listener();
+	if (rs2_audio_stub_master_volume() != -2000 || listener->distance_factor != 10 ||
+	    listener->px != 1 || listener->py != 2 || listener->pz != 3 ||
+	    listener->dx != 1 || listener->uy != 1) return 1;
+	SetMasterVolume();
+	if (rs2_audio_stub_master_volume() != 0) return 1;
 	CWave w;
 	// No device: intern is enough for Load / Play (#96).
 	if (!w.Load(const_cast<char *>(path))) {
@@ -93,9 +109,50 @@ int self_test() {
 	w.Play(100);
 	const Rs2AudioPlayRecord *rec = rs2_audio_stub_last();
 	if (!rec || rec->buffer == nullptr || rec->buffer != w.m_audio ||
-	    rec->playing != 1 || rec->ms != 100) {
+	    rec->playing != 1 || rec->ms != 100 || !rec->spatial) {
 		std::fprintf(stderr, "wave_load: Play did not record interned handle\n");
 		std::remove(path);
+		return 1;
+	}
+
+	CWave other;
+	svs.f3D = FALSE;
+	if (!other.Duplicate(&w) || other.m_audio != w.m_audio) {
+		std::fprintf(stderr, "wave_load: duplicate did not share PCM\n");
+		return 1;
+	}
+	svs.f3D = TRUE;
+	w.SetVolume(-500);
+	w.Play(-1);
+	other.SetVolume(-1200);
+	other.Play(0);
+	if (!w.GetStatus() || !other.GetStatus() || rec->volume_db != -1200 || rec->spatial) {
+		std::fprintf(stderr, "wave_load: two concurrent sources expected\n");
+		return 1;
+	}
+	other.Free();
+	w.SetPos(VEC3(1, 2, 3));
+	if (!w.GetStatus() || other.GetStatus() || rec->ms != -1 || !rec->spatial ||
+	    rec->volume_db != -500 || rec->x != 1 || rec->z != 3) {
+		std::fprintf(stderr, "wave_load: freeing one source affected the other\n");
+		return 1;
+	}
+	w.Stop();
+	if (w.GetStatus()) return 1;
+
+	const auto cwd = std::filesystem::current_path();
+	std::string relative = cwd.filename().string() + "\\" + path;
+	CWave relative_wave;
+	if (rs2_chdir("..") != 0 || !relative_wave.Load(relative.data()) ||
+	    relative_wave.m_audio != w.m_audio || relative_wave.m_strName != w.m_strName ||
+	    rs2_chdir(cwd.string().c_str()) != 0) {
+		std::fprintf(stderr, "wave_load: relative path did not use the plugin directory\n");
+		return 1;
+	}
+	relative_wave.Play(-1);
+	if (relative_wave.Load(const_cast<char *>("rs2_wave_load_missing.wav")) ||
+	    relative_wave.GetStatus() || relative_wave.m_audio || !relative_wave.m_pcm.empty()) {
+		std::fprintf(stderr, "wave_load: failed reload retained the old source\n");
 		return 1;
 	}
 
@@ -123,6 +180,13 @@ int self_test() {
 	std::remove(empty_path);
 
 	std::remove(path);
+	FreeDirectSound();
+	disable_3d = true;
+	if (!InitDirectSound() || svs.f3D) return 1;
+	SetListenerPos(VEC3(10, 20, 30));
+	if (listener->px != 1) return 1;
+	FreeDirectSound();
+	FreeDirectSound();
 	std::printf("wave_load: self-test ok\n");
 	return 0;
 }

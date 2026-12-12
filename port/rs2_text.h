@@ -9,6 +9,9 @@
 std::string rs2_cp932_to_utf8(const char *cp932);
 std::string rs2_utf8_to_cp932(const char *utf8);
 
+// For user edits, reject unsupported input instead of storing UTF-8 in CP932.
+std::string rs2_utf8_to_cp932_lossless(const char *utf8);
+
 // Case-insensitive compare for the closed _mbsicmp set.
 // Decodes CP932 to UTF-8, then folds ASCII A-Z only (trail bytes stay intact).
 // Same return convention as strcmp / _mbsicmp.

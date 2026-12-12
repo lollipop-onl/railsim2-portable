@@ -39,16 +39,16 @@ CWave::~CWave(){
  */
 BOOL CWave::Load(char *strFile){
 	//	existing buffer
-	if(m_pSB) Free();
-
-	Debug("load(%s) ... ", strFile);
-	char full[_MAX_PATH];
-	_fullpath(full, strFile, _MAX_PATH);
+	char full[RS2_PATH_MAX];
+	const bool resolved = strFile && *strFile && _fullpath(full, strFile, sizeof(full));
+	Free();
+	if(!resolved) return FALSE;
+	Debug("load(%s) ... ", full);
 	m_strName = full;
 
 	Rs2WavPcm wav;
 	std::string err;
-	if(!rs2_wav_pcm_parse_file(strFile, &wav, &err)){
+	if(!rs2_wav_pcm_parse_file(full, &wav, &err)){
 		if(err.find("cannot open") != std::string::npos ||
 		   err.find("null path") != std::string::npos){
 			Debug("open error.\n");
@@ -93,7 +93,8 @@ BOOL CWave::Load(char *strFile){
  *	pWav	: コピー元のオブジェクト
  */
 BOOL CWave::Duplicate(CWave *pWav){
-	if(!svs.pDS || m_pSB) Free();
+	if(!pWav || pWav == this) return FALSE;
+	Free();
 
 	m_strName = pWav->m_strName;
 	m_BytesPerSec = pWav->m_BytesPerSec;
@@ -139,6 +140,8 @@ BOOL CWave::CreateBuffer(LPWAVEFORMATEX pFmt, DWORD len){
 		return FALSE;
 	}
 
+	m_source.state.buffer = m_audio;
+	m_source.state.spatial = svs.f3D != FALSE;
 	if(!svs.pDS) return TRUE;
 	//	バッファの作成
 	DSBUFFERDESC desc;
@@ -229,6 +232,7 @@ void CWave::Free(){
 		m_strName = "";
 	}
 	Stop();
+	m_source.state = {};
 	RELEASE(m_p3D);
 	RELEASE(m_pFX);
 	RELEASE(m_pSB);
@@ -245,7 +249,7 @@ void CWave::Free(){
  *	ms	: 再生開始位置 [ms] (<0 でループ)
  */
 void CWave::Play(int ms){
-	if(m_audio) rs2_audio_play(m_audio, ms);
+	m_source.play(ms);
 	if(!m_pSB) return;
 
 	m_pSB->Stop();
@@ -266,17 +270,17 @@ void CWave::Play(int ms){
 }
 
 void CWave::Stop(){
-	if(m_audio) rs2_audio_stop(m_audio);
+	m_source.stop();
 	if(m_pSB) m_pSB->Stop();
 }
 
 void CWave::SetVolume(LONG dB){
-	if(m_audio) rs2_audio_set_volume(m_audio, dB);
+	m_source.set_volume(dB);
 	if(m_pSB) m_pSB->SetVolume(dB);
 }
 
 void CWave::SetPos(VEC3 v){
-	if(m_audio) rs2_audio_set_pos(m_audio, v.x, v.y, v.z);
+	m_source.set_pos(v.x, v.y, v.z);
 	if(svs.f3D && m_p3D) m_p3D->SetPosition(v.x, v.y, v.z, DS3D_IMMEDIATE);
 }
 
@@ -284,7 +288,7 @@ void CWave::SetPos(VEC3 v){
  *	再生状態の取得
  */
 BOOL CWave::GetStatus(){
-	if(!m_pSB) return FALSE;
+	if(!m_pSB) return m_source.playing();
 
 	DWORD dw;
 	m_pSB->GetStatus(&dw);

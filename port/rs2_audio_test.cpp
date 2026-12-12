@@ -94,6 +94,22 @@ int self_test() {
 	            "listener overwrite"))
 		return 1;
 
+	Rs2AudioPlayRecord source{};
+	source.x = 11.f;
+	source.z = 5.f;
+	source.spatial = true;
+	for (float factor : {1.f, 10.f}) {
+		rs2_audio_set_listener_sens(factor);
+		const auto p = rs2_audio_placement(source);
+		if (!expect(p.x - lis->px * factor == p.reference_distance &&
+		                p.z == -lis->pz * factor && p.rolloff == 1.f,
+		            "one world unit stays at the reference distance")) return 1;
+	}
+	source.spatial = false;
+	const auto ui = rs2_audio_placement(source);
+	if (!expect(ui.x == 0 && ui.y == 0 && ui.z == 0 && ui.rolloff == 0,
+	            "UI audio stays at the listener without attenuation")) return 1;
+
 	Rs2WavPcm bad = pcm;
 	bad.pcm.clear();
 	Rs2AudioBufferHandle h = reinterpret_cast<Rs2AudioBufferHandle>(1);

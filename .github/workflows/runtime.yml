@@ -20,12 +20,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang libsdl2-dev libgl-dev libgl1-mesa-dri xvfb
+          sudo apt-get install -y clang libsdl2-dev libgl-dev libgl1-mesa-dri xvfb \
+            libpng-dev libfreetype-dev fonts-noto-cjk libopenal-dev
 
       - name: Install macOS SDL2
         if: runner.os == 'macOS'
         run: |
-          brew install sdl2
+          brew install sdl2 libpng freetype
           echo "CMAKE_PREFIX_PATH=$(brew --prefix)" >> "$GITHUB_ENV"
 
       - name: Install build tools
@@ -36,11 +37,11 @@ jobs:
 
       # find_package is QUIET, so a missing package would silently turn the
       # SDL2 / GL path off and the build below would still pass.
-      - name: Assert SDL2 and OpenGL were found
+      - name: Check runtime dependencies
         run: |
           cache=build/runtime/CMakeCache.txt
           status=0
-          for flag in RS2_HAVE_SDL2 RS2_HAVE_OPENGL; do
+          for flag in RS2_HAVE_SDL2 RS2_HAVE_OPENGL RS2_HAVE_PNG RS2_HAVE_FREETYPE RS2_HAVE_OPENAL; do
             if ! grep -q "^${flag}:BOOL=ON$" "${cache}"; then
               echo "error: ${flag} is not ON in the runtime preset" >&2
               grep "^${flag}:" "${cache}" >&2 || true
@@ -52,9 +53,61 @@ jobs:
       - name: Build runtime preset
         run: cmake --build --preset runtime
 
+      - name: Test the runtime without a display
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: ctest --preset runtime
+
+      - name: Run OpenAL playback with a silent output
+        if: runner.os == 'Linux'
+        env:
+          ALSOFT_DRIVERS: "null"
+        run: ./build/runtime/rs2_audio_smoke
+
+      - name: Test Command shortcuts on macOS
+        if: runner.os == 'macOS'
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: ./build/runtime/rs2_input_sdl_test
+
+      - name: Render, edit and reopen the Japanese sample on Xvfb
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_VIDEODRIVER: x11
+          ALSOFT_DRIVERS: "null"
+        run: xvfb-run -a -s "-screen 0 1024x768x24" cmake --build --preset runtime --target sample_gl
+
       - name: Run rs2_ffp_smoke on Xvfb + llvmpipe
         if: runner.os == 'Linux'
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
           SDL_VIDEODRIVER: x11
         run: xvfb-run -a -s "-screen 0 640x480x24" ./build/runtime/rs2_ffp_smoke
+
+      - name: Record screenshots and video on Xvfb
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_VIDEODRIVER: x11
+          ALSOFT_DRIVERS: "null"
+        run: xvfb-run -a -s "-screen 0 1024x768x24" cmake --build --preset runtime --target rs2_capture_gl_smoke
+
+      - name: Run rs2_input_sdl_test on Xvfb
+        if: runner.os == 'Linux'
+        env:
+          SDL_VIDEODRIVER: x11
+        run: xvfb-run -a -s "-screen 0 640x480x24" ./build/runtime/rs2_input_sdl_test
+
+      - name: Keep sample screenshots and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-${{ matrix.os }}
+          if-no-files-found: ignore
+          retention-days: 5
+          path: |
+            build/runtime/sample_*/*.png
+            build/runtime/sample_*/*.log
+            build/runtime/sample_*/RailSim2/Config.txt
+            build/runtime/sample_*/RailSim2/Layout/ソラ.rs2

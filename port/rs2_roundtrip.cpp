@@ -75,7 +75,7 @@ bool set_base_dir_from_layout_file(const char *in_path, std::string *err) {
 }
 
 // Option 1: g_BaseDir + Load(basename, "Layout") + Save(basename, "Layout").
-// Never pass an absolute path to Save (CheckSlash rejects it).
+// The CLI accepts native UTF-8 paths. The game keeps CP932 basenames.
 bool rs2_layout_roundtrip(const char *in_path, const char *out_path, std::string *err) {
 	rs2_roundtrip_init_stubs();
 	if (!set_base_dir_from_layout_file(in_path, err)) {
@@ -94,12 +94,18 @@ bool rs2_layout_roundtrip(const char *in_path, const char *out_path, std::string
 		return false;
 	}
 
+	const auto input = rs2_utf8_to_cp932_lossless(in_base);
+	const auto output = rs2_utf8_to_cp932_lossless(out_base);
+	if (input.empty() || output.empty()) {
+		*err = "layout basename cannot be represented in CP932";
+		return false;
+	}
 	CSaveFile save(false);
-	if (!save.Load(in_base, "Layout", false, true, nullptr, nullptr, false, nullptr)) {
+	if (!save.Load(input.c_str(), "Layout", false, true, nullptr, nullptr, false, nullptr)) {
 		*err = "CSaveFile::Load failed";
 		return false;
 	}
-	const int rc = save.Save(out_base, "Layout", true, false);
+	const int rc = save.Save(output.c_str(), "Layout", true, false);
 	if (rc != 0) {
 		*err = std::string("CSaveFile::Save failed rc=") + std::to_string(rc);
 		return false;

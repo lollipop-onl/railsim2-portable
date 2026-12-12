@@ -1,5 +1,5 @@
 // M3 core D3DRS / D3DTSS shadow + FVF+state shader key (#80, parent #5).
-// No GLSL / GL. Deferrable stencil / flare / particle / FVF_S stay rejected.
+// No GLSL / GL dependency.
 
 #pragma once
 
@@ -33,6 +33,14 @@ struct Rs2FfpRs {
 	DWORD zenable;
 	DWORD zwrite;
 	DWORD zfunc;
+	DWORD stencilenable;
+	DWORD stencilfunc;
+	DWORD stencilref;
+	DWORD stencilmask;
+	DWORD stencilwritemask;
+	DWORD stencilfail;
+	DWORD stencilzfail;
+	DWORD stencilpass;
 	DWORD alphatest;
 	DWORD alphafunc;
 	DWORD alpharef;
@@ -60,6 +68,22 @@ struct Rs2FfpMaterial {
 	float power;
 };
 
+struct Rs2FfpDirectional {
+	bool enabled = false;
+	// World-space vector towards the light source, opposite D3DLIGHT8::Direction.
+	float to_light[3] = {0, 0, -1};
+	float diffuse[3] = {1, 1, 1};
+	float specular[3] = {};
+	float ambient[3] = {};
+};
+
+struct Rs2FfpFog {
+	float start, end;
+	bool per_pixel;
+};
+
+Rs2FfpFog rs2_ffp_linear_fog(const Rs2FfpRs &rs);
+
 struct Rs2FfpSnapshot {
 	Rs2FfpRs rs;
 	Rs2FfpTexStage stage[2];
@@ -71,6 +95,7 @@ struct Rs2FfpSnapshot {
 	float tex1[16];
 	D3DVIEWPORT8 viewport;
 	Rs2FfpMaterial material;
+	Rs2FfpDirectional light;
 };
 
 // Restore InitRenderState defaults (lib/graphic.cpp).
@@ -86,6 +111,56 @@ HRESULT rs2_ffp_get_texture_stage_state(DWORD stage, D3DTEXTURESTAGESTATETYPE ty
 HRESULT rs2_ffp_set_transform(D3DTRANSFORMSTATETYPE type, const void *matrix);
 HRESULT rs2_ffp_set_viewport(const D3DVIEWPORT8 *viewport);
 HRESULT rs2_ffp_set_material(const void *material);
+
+enum Rs2FfpDepthFunc { RS2_FFP_DEPTH_LEQUAL, RS2_FFP_DEPTH_ALWAYS };
+
+enum Rs2FfpStencilOp {
+	RS2_FFP_STENCIL_KEEP,
+	RS2_FFP_STENCIL_REPLACE,
+	RS2_FFP_STENCIL_INCR_WRAP,
+	RS2_FFP_STENCIL_DECR_WRAP,
+};
+
+enum Rs2FfpBlendFactor {
+	RS2_FFP_BLEND_ZERO,
+	RS2_FFP_BLEND_ONE,
+	RS2_FFP_BLEND_SRC_ALPHA,
+	RS2_FFP_BLEND_ONE_MINUS_SRC_ALPHA,
+};
+
+enum Rs2FfpFace { RS2_FFP_FACE_BACK, RS2_FFP_FACE_FRONT };
+enum Rs2FfpWinding { RS2_FFP_WINDING_CW, RS2_FFP_WINDING_CCW };
+
+// GL fixed raster state for one draw, in API-neutral terms so check can pin
+// it without a GL header. Rectangles: d3d_* is the resolved D3D viewport
+// (top-left origin, what u_viewport wants); gl_* is the same rectangle in
+// GL window coordinates (bottom-left origin, what glViewport wants).
+struct Rs2FfpRaster {
+	bool depth_test;
+	Rs2FfpDepthFunc depth_func;
+	bool depth_write;
+	bool stencil_test;
+	Rs2FfpDepthFunc stencil_func;
+	unsigned stencil_ref, stencil_mask, stencil_write_mask;
+	Rs2FfpStencilOp stencil_fail, stencil_zfail, stencil_pass;
+	bool blend;
+	Rs2FfpBlendFactor blend_src;
+	Rs2FfpBlendFactor blend_dst;
+	bool cull;
+	Rs2FfpFace cull_face;
+	Rs2FfpWinding front_face;
+	unsigned d3d_x, d3d_y, width, height;
+	int gl_x, gl_y;
+	float depth_near, depth_far;
+};
+
+// Map the D3D render state and viewport onto GL raster state for a render
+// target of target_w x target_h. A 0-sized viewport (never SetViewport,
+// which RailSim2 never calls) is the whole target, as D3D8 initialises it.
+// Values outside the docs/porting/ffp-render-states.md inventory, or an
+// empty target, fail.
+bool rs2_ffp_raster_state(const Rs2FfpRs &rs, const D3DVIEWPORT8 &viewport,
+                          unsigned target_w, unsigned target_h, Rs2FfpRaster *out);
 
 // Packed FVF + core-state key. Ambient / alpharef / fog distances stay as
 // uniforms on the snapshot, not variant bits. Unknown / deferred FVF returns 0.

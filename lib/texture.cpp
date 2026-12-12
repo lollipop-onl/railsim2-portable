@@ -2,6 +2,7 @@
 
 #include "headers.h"
 #include "../port/rs2_text.h"
+#include "../port/rs2_font.h"
 #include "debug.h"
 #include "graphic.h"
 #include "vertex.h"
@@ -95,120 +96,8 @@ error:
  */
 BOOL CTexture::DrawInText(int x, int y, LPCSTR str,
 	HFONT hFont, D3DCOLOR col, D3DCOLOR sdw, int w, int h){
-	if(!m_pTex) return FALSE;
-
-	HDC hDC = CreateCompatibleDC(NULL);
-
-	HFONT hOldFont = (HFONT)SelectObject(hDC, hFont);
-
-	SetMapMode(hDC, MM_TEXT);
-	SetBkMode(hDC, TRANSPARENT);
-	SetTextColor(hDC, 0x00ffffff);
-
-	if(w<0){
-		//	描画領域の取得
-		RECT drawRect = {0, 0, 1, 1};
-
-		DrawText(hDC, str, -1, &drawRect, DT_CALCRECT|DT_LEFT|DT_EXPANDTABS|DT_NOPREFIX);
-
-		w = drawRect.right;
-		h = drawRect.bottom;
-	}
-
-	//	DIBの作成
-	BITMAPINFO bmi;
-
-	ZeroMemory(&bmi.bmiHeader, sizeof(BITMAPINFOHEADER));
-	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-	bmi.bmiHeader.biWidth = w;
-	bmi.bmiHeader.biHeight = -h;
-	bmi.bmiHeader.biPlanes = 1;
-	bmi.bmiHeader.biCompression = BI_RGB;
-	bmi.bmiHeader.biBitCount = 32;
-
-	BYTE *pDIB;
-	DWORD dibSize = 4*w*h;
-	RECT rect = {0, 0, w, h};
-
-	HBITMAP hBM = CreateDIBSection(
-		hDC, &bmi, DIB_RGB_COLORS,
-		(VOID **)&pDIB, NULL, 0);
-	if(!pDIB) return FALSE;
-
-	//	DIBに文字列を描画
-	HBITMAP hOldBM = (HBITMAP)SelectObject(hDC, hBM);
-	memset(pDIB, 0, dibSize);
-	DrawText(hDC, str, -1, &rect, DT_LEFT|DT_EXPANDTABS|DT_NOCLIP|DT_NOPREFIX);
-
-	//	DIB(32bit)をテクスチャ(16bit)へ転送
-	D3DLOCKED_RECT lockRect;
-
-	HRESULT hr = m_pTex->LockRect(0, &lockRect, NULL, 0);	//	ロック
-
-	if(SUCCEEDED(hr)){
-		int i, j;
-		BYTE a = (col&0xff000000)>>24;
-		BYTE r = (col&0x00ff0000)>>16;
-		BYTE g = (col&0x0000ff00)>>8;
-		BYTE b = col&0x000000ff;
-		WORD color = ((a&0xf0)<<8)|((r&0xf0)<<4)|(g&0xf0)|((b&0xf0)>>4);	//	16bit化
-
-		WORD *pDst, *pSdw, *pSdw2 /* , *pSdw3 */ ;
-		DWORD *pSrc = (DWORD *)pDIB;
-
-		int cx = 0, cy = 0;
-		if(x<0){ cx = -x; x = 0; }
-		if(y<0){ cy = -y; y = 0; }
-		int cw = w-cx, ch = h-cy;
-		if(x+cw>m_desc.Width) cw = m_desc.Width-x;
-		if(y+ch>m_desc.Height) ch = m_desc.Height-y;
-
-		if(sdw){
-			a = (sdw&0xff000000)>>24;
-			r = (sdw&0x00ff0000)>>16;
-			g = (sdw&0x0000ff00)>>8;
-			b = sdw&0x000000ff;
-			WORD shadow = ((a&0xf0)<<8)|((r&0xf0)<<4)|(g&0xf0)|((b&0xf0)>>4);	//	16bit化
-			for(i = 0; i<ch; i++){
-				pDst = (WORD *)lockRect.pBits+(lockRect.Pitch/2)*(y+i)+x;
-				pSdw = (WORD *)lockRect.pBits+(lockRect.Pitch/2)*(y+i+1)+x+1;
-				pSdw2 = pSdw-1;
-				//pSdw3 = pDst+1;
-				pSrc = (DWORD *)pDIB+w*(i+cy)+cx;
-				if(i){
-					*pDst = 0x00000000;
-				}else{
-					WORD *tmp = pDst;
-					for(j = 0; j<=cw; j++) *tmp++ = 0x00000000;
-				}
-				for(int j = 0; j<cw; j++){
-					if(*pSrc){
-						*pDst = color; *pSdw = *pSdw2 = /* *pSdw3 = */ shadow;
-					}else{
-						*pSdw = /* *pSdw2 = *pSdw3 = */ 0x00000000;
-					}
-					pDst++; pSdw++; pSdw2++; /* pSdw3++; */ pSrc++;
-				}
-			}
-		}else{
-			for(i = 0; i<ch; i++){
-				pDst = (WORD *)lockRect.pBits+(lockRect.Pitch/2)*(y+i)+x;
-				pSrc = (DWORD *)pDIB+w*(i+cy)+cx;
-				for(j = 0; j<cw; j++){
-					*pDst = *pSrc ? color : 0x00000000;
-					pDst++; pSrc++;
-				}
-			}
-		}
-		m_pTex->UnlockRect(0);	//	ロック解除
-	}
-	//	後始末
-	SelectObject(hDC, hOldBM);
-	SelectObject(hDC, hOldFont);
-	DeleteObject(hBM);
-	DeleteDC(hDC);
-
-	return TRUE;
+	(void)hFont;
+	return rs2_font_draw(m_pTex, x, y, str, col, sdw, w, h);
 }
 
 /*
@@ -254,7 +143,7 @@ LPTEX8 CTexList::Get(BOOL fRes, LPCSTR strName, D3DCOLOR cTrans, int nMipLv){
 	//	ファイルならフルパスに変換
 	char full[_MAX_PATH];
 	if(!fRes){
-		_fullpath(full, strName, _MAX_PATH);
+		if(!_fullpath(full, strName, _MAX_PATH)) return NULL;
 		strName = full;
 	}
 
@@ -279,6 +168,7 @@ LPTEX8 CTexList::Get(BOOL fRes, LPCSTR strName, D3DCOLOR cTrans, int nMipLv){
 	if(fRes ? FAILED(LOAD_TEXTURE_RES(&p->pTex, strName, cTrans, nMipLv))
 		: FAILED(LOAD_TEXTURE(&p->pTex, strName, cTrans, nMipLv))){
 		Debug("failed.\n");
+		delete p;
 		return NULL;
 	}
 	Debug("ok.\n");
@@ -372,17 +262,6 @@ D3DCOLOR CheckTexTrans(LPCSTR str){
  *	文字列描画サイズの計算
  */
 void CalcTextRect(int *w, int *h, LPCSTR str, HFONT hFont){
-	if(!*str){
-		*w = *h = 0;
-		return;
-	}
-	HDC hDC = CreateCompatibleDC(NULL);
-	HFONT hOldFont = (HFONT)SelectObject(hDC, hFont);
-	SetMapMode(hDC, MM_TEXT);
-	RECT drawRect = {0, 0, 1, 1};
-	DrawText(hDC, str, -1, &drawRect, DT_CALCRECT|DT_LEFT|DT_EXPANDTABS|DT_NOPREFIX);
-	*w = drawRect.right;
-	*h = drawRect.bottom;
-	SelectObject(hDC, hOldFont);
-	DeleteDC(hDC);
+	(void)hFont;
+	rs2_font_measure(str, *w, *h);
 }

@@ -35,10 +35,10 @@ public:
 class CEdgeIndex{
 	friend class CShadowVolume;
 private:
-	WORD m_Index1, m_Index2;	//	インデックス
-	WORD m_Large, m_Small;		//	大小値
+	UINT m_Index1, m_Index2;	//	インデックス
+	UINT m_Large, m_Small;		//	大小値
 public:
-	CEdgeIndex(WORD i1, WORD i2){
+	CEdgeIndex(UINT i1, UINT i2){
 		m_Index1 = i1; m_Index2 = i2;
 		if(m_Index1<m_Index2){
 			m_Large = m_Index2; m_Small = m_Index1;

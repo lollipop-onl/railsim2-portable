@@ -135,5 +135,7 @@ inline void devTransform(MTX4 *pMtx){
  *	float to DWORD transform
  */
 inline DWORD F2DW(float v){
-	return *(DWORD *)&v;
+	UINT bits;
+	memcpy(&bits, &v, sizeof(v));
+	return bits;
 }

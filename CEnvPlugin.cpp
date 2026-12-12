@@ -15,8 +15,6 @@ const float ROT_PER_DAY = 2.0f*D3DX_PI+REV_PER_DAY;		//	1 日当たり自転角度
 
 //	外部グローバル
 extern int g_AncientNightFlag;
-extern COffScreen g_HidefCapture;
-extern bool g_HidefCaptureFlag;
 
 //	内部グローバル
 float g_DayAlpha;
@@ -244,8 +242,7 @@ void CEnvPlugin::Render(
 		skycolor = 0xff000000;
 	}
 	SetDirLight(-sdir, ACtoCV(directional));
-	if(g_HidefCaptureFlag) g_HidefCapture.Begin(skycolor);
-	else BeginScene(skycolor);
+	BeginScene(skycolor);
 	devSetState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
 	devSetZRead(FALSE);
 	devSetZWrite(FALSE);

@@ -20,7 +20,7 @@ brew bundle --file Brewfile
 | Tool | Purpose |
 |------|---------|
 | cmake | Configure presets |
-| ninja | Native builds (objects + linked `railsim2` stub) |
+| ninja | Native builds and linked `railsim2` executable |
 | ccache | Optional compile cache (wired later) |
 
 ## Commands
@@ -33,7 +33,46 @@ brew bundle --file Brewfile
 | `cmake --preset check` | Configure AppleClang native target |
 | `cmake --build --preset check` | Compile allowlisted sources and link `railsim2` |
 | `ctest --preset check` | Smoke + `Sample.rs2` roundtrip + text `.x` load + path join (see [rs2-roundtrip.md](rs2-roundtrip.md), [x-file-parser.md](x-file-parser.md), [path-seams.md](path-seams.md)) |
-| `cmake --preset runtime` | Same sources, plus **optional** SDL2 / OpenGL / OpenAL search. Not CI. |
+| `cmake --preset runtime` | Optimized build with optional SDL2, OpenGL, PNG, FreeType and OpenAL discovery. |
+
+## Runtime checks
+
+Install the [runtime dependencies](../../README.md#run-the-native-game). On
+macOS, set `CMAKE_PREFIX_PATH="$(brew --prefix)"` in the environment when
+configuring manually. The launcher sets this for you. CMake reports each
+library it finds. The CI runtime job requires all five libraries. A system
+without an audio device can still run the simulation.
+
+* `rs2_null_device_start` runs the English distribution with a recording device.
+* `rs2_new_layout` builds a 600 m straight track and places a two-car train.
+  The headless input backend drives the train with Left, Right and Backspace.
+* `rs2_file_menu_test` covers the file commands and recovery from broken layouts.
+* `rs2_sample_jp` checks five moving train groups before and after a track
+  and train edit, undo, redo, save and restart, with no display. Inspect `build/<preset>/sample_jp/sample.log`
+  and `reload.log` for the CP932 debug stream and ASCII summaries.
+* `cmake --build --preset runtime --target sample_gl` repeats the first
+  session on the GL device. It resizes the window, toggles shadows through
+  SDL and reads back the station and train views before the buffer
+  swap, checks GL errors and image diversity, then reloads on the recording
+  device. The screenshots provide a way to inspect image quality manually.
+* `cmake --build --preset runtime --target rs2_capture_gl_smoke` checks
+  screenshots and recording with real game pixels. The headless capture test
+  uses a known pixel pattern to check BMP and AVI encoding.
+* Linux CI runs `rs2_ffp_smoke` and `rs2_input_sdl_test` under Xvfb and uses
+  `ALSOFT_DRIVERS=null` for the OpenAL Soft smoke test.
+
+For a bounded manual run, set `RS2_QUIT_AFTER_FRAMES` to a positive integer.
+The counter includes opening frames. `RS2_NULL_DEVICE=1` selects the recording
+device even on a machine with a display. Use a disposable data directory for
+tests that modify layouts.
+
+SDL and the native filesystem use UTF-8. The current game controls and layout
+parser still consume CP932. Edit boxes convert committed text before storing
+it and leave the selection intact if conversion would lose characters.
+Layout basenames undergo the same reversible conversion when listing,
+opening, renaming and saving files. The parent directory stays in its native
+encoding. A name that cannot round-trip through CP932 is omitted from the
+in-game layout list. Renaming a layout refuses to replace an existing file.
 
 ## Compile firewall
 
@@ -405,34 +444,24 @@ We do **not** vendor DirectX SDK headers or adopt MinGW for CI. The compile-fire
 
 GitHub Actions runs `./scripts/check.sh` on a **macOS + Linux matrix** (`macos-15`, `ubuntu-24.04`). Both jobs use `mise install` for cmake/ninja; Linux also installs `clang` from apt. Local Mac dev can use the same path via `.mise.toml`, or legacy `brew bundle`. Do **not** apt-install SDL2, OpenGL loaders, or OpenAL Soft on that job.
 
-A separate `runtime` workflow (`.github/workflows/runtime.yml`) builds the `runtime` preset on the same two runners. Linux installs `libsdl2-dev`, `libgl-dev`, Mesa and Xvfb from apt; macOS installs Homebrew `sdl2` and uses the system OpenGL framework. After configure it fails unless `RS2_HAVE_SDL2` and `RS2_HAVE_OPENGL` are `ON` in `CMakeCache.txt`, because `find_package` is QUIET and a missing package would otherwise switch the SDL2 / GL path off without failing the build. Linux then runs `rs2_ffp_smoke` once under `xvfb-run` with Mesa llvmpipe (`LIBGL_ALWAYS_SOFTWARE=1`); macOS only builds it. `RS2_HAVE_OPENAL` is not asserted: Linux does not install OpenAL Soft, and macOS reports `ON` only because CMake finds the system OpenAL framework.
+The [runtime workflow](../../.github/workflows/runtime.yml) requires SDL2,
+OpenGL, libpng, FreeType and OpenAL on both hosts. The Linux job runs the GL
+and recording tests using Xvfb and Mesa. The macOS job exercises Command
+shortcuts with SDL's dummy driver. Local visual testing needs a desktop
+session. See [Runtime checks](#runtime-checks) for the individual commands.
 
 ## check vs runtime
 
-`check` is the gate. `runtime` is the configure that **may** find window / GL / audio packages; the `runtime` CI workflow builds it with SDL2 and OpenGL installed so the `RS2_HAVE_SDL2=1` / `RS2_HAVE_OPENGL=1` code compiles on every push. Later GL link, SDL input, and OpenAL play slices use `runtime`; they must not add those packages to `check` or to its apt step.
+| Preset | Runtime dependencies | How the game runs |
+|---|---|---|
+| `check` | None | The test device records drawing calls and accepts injected input. |
+| `runtime` | CMake detects each optional library. The launcher checks for the four needed for graphics, input and text. | `./scripts/play.sh` starts the game. `RS2_NULL_DEVICE=1` runs a test without a display. |
 
-| Preset | Who runs it | SDL2 / OpenGL / OpenAL |
-|--------|-------------|------------------------|
-| `check` (`./scripts/check.sh`, CI) | Everyone | **Not searched.** `RS2_RUNTIME=OFF`. Stubs only. |
-| `runtime` | Local machine with optional packages; `runtime` CI workflow | `find_package` **QUIET / not REQUIRED**. Missing package → feature off, configure still succeeds. CI installs SDL2 + OpenGL and asserts both are `ON`. |
+The game draws into a fixed-size color and depth/stencil framebuffer. Resizing
+or entering desktop fullscreen scales that image to fit, preserving its aspect
+ratio. Mouse and IME coordinates map to the same rectangle. Capture reads the
+game framebuffer so black bars and desktop scaling stay out of the recording.
+Use `-win` to override fullscreen for one launch. The resolution setting takes
+effect on the next launch.
 
-`cmake --preset runtime` records `RS2_HAVE_SDL2` / `RS2_HAVE_OPENGL` / `RS2_HAVE_OPENAL` (`ON` or `OFF` in the configure log). The only thing it builds that draws is `rs2_ffp_smoke`. `lib/graphic.cpp` / `lib/vertex.cpp` / `lib/sound.cpp` are linked into `railsim2` in every preset, but the game still stops at the D3D8 stub's failing `CreateDevice`, and `port/rs2_audio.cpp` only records, so the game itself does not draw through GL or play through OpenAL yet.
-
-Optional local packages (Homebrew; not in `Brewfile`, not required for `check`):
-
-```bash
-brew install sdl2 openal-soft
-# OpenAL Soft is keg-only on macOS; prefix it if FindOpenAL misses it:
-cmake --preset runtime --fresh \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix openal-soft)"
-```
-
-Linux: install distro `libsdl2-dev`, OpenGL headers, and `libopenal-dev` the same way — locally or in the `runtime` workflow, never as a `check` CI step. If nothing is installed, `cmake --preset runtime` must still succeed with all three features off.
-
-See [adr-backend.md](adr-backend.md) for why the stack is SDL2 + GL 3.3 core / GLES3 + OpenAL Soft.
-
-## Next milestones
-
-- **#10** replaces the roundtrip passthrough with `CSaveFile` and drives byte-identity (`%p` / MD5 / float). The ctest harness itself is [#24](https://github.com/lollipop-onl/railsim2-portable/issues/24) ([rs2-roundtrip.md](rs2-roundtrip.md)).
-- **#6** replaces `CXFile` / `D3DXLoadMeshFromX` with the closed parser in `port/xfile.cpp`. Loading Distribution `.x` into memory is [#28](https://github.com/lollipop-onl/railsim2-portable/issues/28) ([x-file-parser.md](x-file-parser.md)).
-- Backend / window bring-up uses the `runtime` preset for optional SDL2 / GL / OpenAL (see `adr-backend.md`); keep `check` stub-only.
+See [adr-backend.md](adr-backend.md) for the original backend choice.

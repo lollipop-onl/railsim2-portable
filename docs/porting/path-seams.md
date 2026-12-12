@@ -208,7 +208,7 @@ Windows (and some macOS volumes) treat path components as case-insensitive. Linu
 
 | Path | Role | Case risk |
 |------|------|-----------|
-| `rs2_path_join` + `rs2_fopen` / `rs2_is_dir` / `rs2_chdir` / `rs2_rename` / `rs2_remove` / `rs2_fullpath` | Closed-set open and cwd | **Exact** component spelling. Wrong case fails on Linux. |
+| `rs2_path_join` + `rs2_fopen` / `rs2_is_dir` / `rs2_chdir` / `rs2_rename` / `rs2_remove` / `rs2_fullpath` | Closed-set open and cwd | Exact component spelling on case-sensitive volumes. |
 | `rs2_list_dir` + `glob_match` | Former `_findfirst` loops | Extension / name match uses `icmp` (case-insensitive), matching typical Win32 `_findfirst` behavior. Returned names keep **on-disk** spelling. |
 | Hardcoded `DirName()` / `TextName2()` / `LAYOUT_DIRNAME` / `Language.txt` / `Config.txt` | Install-tree literals | Must match Distribution (or runtime-created) names byte-for-byte. |
 | Plugin-relative riders after `CPlugin::ChDir` | `Model.x`, textures, `*.txt` sidecars | Resolved under the virtual cwd; same exact-match rule as `rs2_fopen`. |
@@ -219,8 +219,14 @@ Windows (and some macOS volumes) treat path components as case-insensitive. Linu
 Against `Distribution/en/RailSim2` (and the same tree under `jp/`):
 
 - Top-level type dirs (`Rail`, `Layout`, …), `Language.txt`, and `Layout/Sample.rs2` match the game literals exactly.
-- Every plugin folder has `*2.txt` (or old-form `*.txt`) with the expected casing; no sibling names that differ only by case.
+- Every bundled plugin folder has `*2.txt` (or old-form `*.txt`) with the expected casing; no sibling names that differ only by case.
 - Relative asset refs inside those `.txt` files resolve with exact case under the plugin directory (no “open only via casefold” hits in a scan of `.x` / image / wave names).
+
+Third-party Windows plugins can use a different case for definition files
+or relative asset paths. `rs2_asset_fullpath` tries the exact path first, then
+accepts a unique case-insensitive match for each missing component. Ambiguous
+matches fail. This fallback applies to read-only plugin references. Save paths
+and general filesystem operations keep their native case rules.
 
 Runtime-only dirs (`Undo/`, `Picture/`, `Video/`, `Config.txt`) are created with the same literals the game later opens, so they do not introduce a case gap.
 

@@ -288,6 +288,149 @@ modified work but are not listed as "changed upstream files".
     lib/vertex.h    -- VTX_TL .. VTX_NX2: DWORD d -> D3DCOLOR d;
                        Win32 layout unchanged, LP64 now matches the FVF
 
+2026-12-13 -- Preserve train departure times on 64-bit hosts (#10 / #54)
+
+  Modified upstream sources (pinned by rs2_traingroup_self_test and rs2_roundtrip):
+    CTrainGroup.cpp -- read and save DepartureTime as two 32-bit words
+                       without overwriting adjacent train state
+    Script.h        -- remove the roundtrip-only word pair declaration
+
+2026-12-13 -- Render the game UI text atlas without GDI (#16)
+
+  Modified upstream sources (pinned by rs2_font_self_test):
+    lib/texture.cpp -- route CalcTextRect and DrawInText through the native
+                       font backend, reject oversized paths and free failed
+                       texture cache entries (also rs2_tex_trans_self_test)
+
+2026-12-13 -- Draw and pick parsed X-file meshes (#6 / #45)
+
+  Modified upstream sources (pinned by rs2_d3d8_mesh_self_test):
+    lib/mesh.cpp    -- retain indexed geometry and material lighting when
+                       loading a portable X-file for drawing, picking and
+                       shadow volumes. Cache by transparency key, reject
+                       overlong paths and release failed mesh entries.
+    lib/graphic.h   -- copy four bytes in F2DW on LP64 hosts
+    lib/render.h    -- pass fog distances through F2DW
+
+2026-12-13 -- Play WAV effects through optional OpenAL (#7)
+
+  Modified upstream sources (pinned by rs2_wave_load_self_test and rs2_sample_jp):
+    lib/wave.cpp, lib/wave.h -- resolve plugin-relative WAV paths and keep
+                       playback state per wave sharing the same PCM
+    lib/sound.cpp   -- route the listener and master volume to the audio backend
+    CConfigMode.cpp -- keep sound settings when DirectSound is absent on the port
+
+2026-12-13 -- Use client coordinates for menus and relative camera input (#8)
+
+  Modified upstream sources (pinned by rs2_input_cursor_self_test):
+    CCursor.cpp     -- reserve pointer capture for camera and arrow modes,
+                       restoring the menu position when released
+
+2026-12-13 -- Honor window close during startup (#8)
+
+  Modified upstream sources (pinned by rs2_null_device_start):
+    RailSim2.cpp    -- cancel plugin loading when the opening screen closes
+                       and release startup resources without saving settings
+
+2026-12-13 -- Accept SDL text input in game edit controls (#9 / #100)
+
+  Modified upstream sources (pinned by rs2_ime_edit_self_test):
+    lib/editbox.cpp, lib/editbox.h
+                    -- edit complete CP932 characters, accept committed text
+                       and render composition using the game text atlas
+
+2026-12-13 -- Keep saved layout references distinct on 64-bit hosts (#40)
+
+  Modified upstream sources (pinned by rs2_ptr_self_test and rs2_sample_jp):
+    CSaveFile.cpp   -- assign a unique 32-bit ID to each object referenced
+                       in a layout, reserving zero for null
+
+2026-12-13 -- Preserve Japanese layout names across filesystem I/O (#32 / #75)
+
+  Modified upstream sources (pinned by rs2_path_self_test and rs2_roundtrip):
+    CSaveFile.cpp  -- convert CP932 layout basenames when loading and saving
+    CFileMode.cpp  -- decode listed names for the UI and convert them back
+                      for previews, deletion and rename without overwriting
+
+2026-12-13 -- Preserve missing station plugin reporting on layout load (#54)
+
+  Modified upstream sources (pinned by rs2_missing_station_plugin):
+    CStation.cpp    -- restore rail and timetable references, then skip
+                       platform parent lookup if the station plugin is absent
+
+2026-12-13 -- Preserve particle emitters across save and reload (#10)
+
+  Modified upstream sources (pinned by rs2_sample_jp):
+    CParticle.cpp, CParticle.h
+                    -- initialize previous speed for the first simulation
+                       step after loading or reactivating an emitter
+
+2026-12-13 -- Preserve external plugin names and asset paths (#32 / #75)
+
+  Modified upstream sources (pinned by rs2_plugin_path_test):
+    CPlugin.cpp    -- convert native directory names to CP932 plugin IDs
+                      and resolve the original directory when loading
+    Script.cpp     -- keep CP932 trail bytes out of string escape handling
+    CTrainGroupTemplate.cpp, CRailwayPluginSet.cpp
+                   -- use the same filename conversion for template lists,
+                      saving, renaming and deletion
+
+2026-12-13 -- Restore screenshots and video recording (#76)
+
+  Modified upstream sources (pinned by rs2_capture_self_test):
+    Capture.cpp, Capture.h -- save F12 screenshots and video frames as BMP
+                              or record uncompressed AVI, finalizing on exit
+    CSceneryMode.cpp, CInterfaceMode.cpp
+                    -- capture the rendered image before presenting it
+    CVideoMode.cpp  -- read the recording status after loading the language
+
+2026-12-13 -- Native text editing (#218)
+
+    lib/editbox.cpp, lib/editbox.h -- use the SDL text clipboard for copy,
+    cut and paste, preserving CP932 character boundaries and the field suffix.
+
+2026-12-13 -- Publish complete layout and undo files (#218)
+
+  Modified upstream sources (covered by rs2_sample_jp and rs2_path_self_test):
+    CSaveFile.cpp -- replace a layout only after the new file closes cleanly
+    CFileMode.cpp -- keep the undo position if saving a snapshot fails
+
+2026-12-13 -- Initialize new scenes before entering them (#218)
+
+  Modified upstream sources (pinned by rs2_new_layout):
+    CScene.cpp     -- start newly created scenes with geometry pending,
+                      matching the constructor used when loading a layout
+
+2026-12-13 -- Preserve spatial audio distances and reuse playback slots (#7)
+
+  Native audio backend changes covered by rs2_audio_self_test and
+  rs2_audio_smoke include distance scaling, independent volume and loop
+  controls, and reuse of mixer slots after playback ends.
+
+2026-12-13 -- Supersample F12 scenery screenshots (#76)
+
+  Modified upstream sources (covered by rs2_capture_self_test):
+    Capture.cpp    -- render tiled views at the selected quality and
+                      downsample them independently of the video recording
+    CScene.cpp, CEnvPlugin.cpp
+                   -- clear the current render target for both regular and
+                      offscreen scenes
+    CVideoMode.cpp -- fall back to the default quality for invalid settings
+
+2026-12-13 -- Keep the active layout and recover failed opens (#32 / #54)
+
+  Modified upstream sources (pinned by rs2_file_menu_test):
+    CFileMode.cpp  -- update the save target only for the active file, read
+                      before switching and restore edits after a failed open
+    CSaveFile.cpp  -- reject missing scenes and invalid time indices on load
+
+2026-12-13 -- Draw, pick and shadow large X-file meshes (#6 / #45)
+
+  Modified upstream sources (covered by rs2_d3d8_mesh_self_test):
+    lib/object.cpp  -- read 32-bit vertex indices when picking large meshes
+    CShadowVolume.cpp, CShadowVolume.h
+                    -- retain the full vertex indices for shadow edges
+
 Upstream is frozen, so what this fork keeps is the game's observable
 behavior, not upstream's text: game-source edits are mechanical or
 covered by a check test (see AGENTS.md). Further changes must update

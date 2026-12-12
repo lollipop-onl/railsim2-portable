@@ -390,7 +390,9 @@ char *StringLiteral(
 				*tmp = save;
 				return Space(tmp2);
 			}else{
-				tmp = CharNext(tmp);
+				// A CP932 trail byte 0x5c does not escape the closing quote.
+				tmp += _ismbblead((unsigned char)tmp[0]) &&
+					_ismbbtrail((unsigned char)tmp[1]) ? 2 : 1;
 			}
 		}
 	}

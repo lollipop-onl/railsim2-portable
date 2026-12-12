@@ -7,9 +7,6 @@
 //	内部定数
 const int WW = 512, WH = 384;	//	窓サイズ
 
-//	内部グローバル
-char *g_VideoStateString[2] = {lang(Paused), lang(Recording)};
-
 /*
  *	コンストラクタ
  */
@@ -93,6 +90,7 @@ char *CVideoMode::LoadInterfaceSetting(
 		if(!(str = AsgnYesNo(eee = str, "OnlyPhotoMode", &onlyphotomode))) throw CSynErr(eee);
 		if(!(str = EndBlock(eee = str))) throw CSynErr(eee, ERR_ENDBLOCK);
 	}
+	if(picturequality<0 || picturequality>=4) picturequality = 2;
 	m_Quality[picturequality].SetCheck();
 	m_ExceptPause.SetCheck(exceptpause);
 	m_OnlyPhotoMode.SetCheck(onlyphotomode);
@@ -136,7 +134,7 @@ void CVideoMode::ScanInputInterface(){
 	if(m_ForwardButton.IsPushed()) CountVideoBMP();
 	m_PictureInfo.SetText(FlashIn("%s: %d", lang(Count), g_PictureCount));
 	m_VideoInfo.SetText(FlashIn("%s: %d / %s", lang(Frame),
-		g_VideoFrame, g_VideoStateString[g_VideoState]));
+		g_VideoFrame, g_VideoState ? lang(Recording) : lang(Paused)));
 }
 
 /*

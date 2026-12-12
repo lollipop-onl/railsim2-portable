@@ -12,6 +12,8 @@ option(RS2_RUNTIME "Search optional SDL2 / OpenGL / OpenAL (runtime preset)" OFF
 set(RS2_HAVE_SDL2 OFF)
 set(RS2_HAVE_OPENGL OFF)
 set(RS2_HAVE_OPENAL OFF)
+set(RS2_HAVE_PNG OFF)
+set(RS2_HAVE_FREETYPE OFF)
 if(RS2_RUNTIME)
   find_package(SDL2 CONFIG QUIET)
   if(NOT SDL2_FOUND)
@@ -26,6 +28,14 @@ if(RS2_RUNTIME)
     set(RS2_HAVE_OPENGL ON)
   endif()
 
+  find_package(PNG QUIET)
+  if(PNG_FOUND)
+    set(RS2_HAVE_PNG ON)
+  endif()
+  find_package(Freetype QUIET)
+  if(Freetype_FOUND)
+    set(RS2_HAVE_FREETYPE ON)
+  endif()
   find_package(OpenAL QUIET)
   if(OpenAL_FOUND OR OPENAL_FOUND)
     set(RS2_HAVE_OPENAL ON)
@@ -33,6 +43,8 @@ if(RS2_RUNTIME)
 
   message(STATUS "RS2 runtime SDL2: ${RS2_HAVE_SDL2}")
   message(STATUS "RS2 runtime OpenGL: ${RS2_HAVE_OPENGL}")
+  message(STATUS "RS2 runtime PNG: ${RS2_HAVE_PNG}")
+  message(STATUS "RS2 runtime FreeType: ${RS2_HAVE_FREETYPE}")
   message(STATUS "RS2 runtime OpenAL: ${RS2_HAVE_OPENAL}")
 else()
   message(STATUS "RS2 runtime: off (check preset; SDL2/GL/OpenAL not searched)")
@@ -40,6 +52,8 @@ endif()
 set(RS2_HAVE_SDL2 "${RS2_HAVE_SDL2}" CACHE BOOL "SDL2 found (runtime preset; unused by check)" FORCE)
 set(RS2_HAVE_OPENGL "${RS2_HAVE_OPENGL}" CACHE BOOL "OpenGL found (runtime preset; unused by check)" FORCE)
 set(RS2_HAVE_OPENAL "${RS2_HAVE_OPENAL}" CACHE BOOL "OpenAL found (runtime preset; unused by check)" FORCE)
+set(RS2_HAVE_PNG "${RS2_HAVE_PNG}" CACHE BOOL "PNG found (runtime preset)" FORCE)
+set(RS2_HAVE_FREETYPE "${RS2_HAVE_FREETYPE}" CACHE BOOL "FreeType found (runtime preset)" FORCE)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -85,6 +99,9 @@ add_library(railsim2_native STATIC ${RS2_NATIVE_SOURCES}
   "${CMAKE_SOURCE_DIR}/port/ffp_program.cpp"
   "${CMAKE_SOURCE_DIR}/port/ffp_gl.cpp"
   "${CMAKE_SOURCE_DIR}/port/ffp_window.cpp"
+  "${CMAKE_SOURCE_DIR}/port/d3d8_device.cpp"
+  "${CMAKE_SOURCE_DIR}/port/d3d8_texture.cpp"
+  "${CMAKE_SOURCE_DIR}/port/d3d8_image.cpp"
   "${CMAKE_SOURCE_DIR}/port/rs2_input.cpp"
   "${CMAKE_SOURCE_DIR}/port/rs2_input_sdl.cpp"
   "${CMAKE_SOURCE_DIR}/port/rs2_msg.cpp"
@@ -119,6 +136,18 @@ target_compile_definitions(railsim2_native PRIVATE
   RS2_HAVE_SDL2=$<BOOL:${RS2_HAVE_SDL2}>
 )
 target_link_libraries(railsim2_native PRIVATE Iconv::Iconv)
+if(RS2_HAVE_PNG)
+  target_link_libraries(railsim2_native PRIVATE PNG::PNG)
+  target_compile_definitions(railsim2_native PRIVATE RS2_HAVE_PNG=1)
+endif()
+if(RS2_HAVE_SDL2)
+  # The original .rc embeds the opening bitmap. Embed it in the native executable too.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS res/Opening.bmp)
+  file(READ "${CMAKE_SOURCE_DIR}/res/Opening.bmp" opening HEX)
+  string(REGEX REPLACE "(..)" "0x\\1," opening "${opening}")
+  file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/opening.inc" "${opening}")
+  target_include_directories(railsim2_native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+endif()
 if(RS2_HAVE_OPENGL)
   target_link_libraries(railsim2_native PRIVATE OpenGL::GL)
 endif()
@@ -134,6 +163,7 @@ add_executable(railsim2 port/native_entry.cpp)
 target_include_directories(railsim2 SYSTEM BEFORE PRIVATE
   "${CMAKE_SOURCE_DIR}/port/stub"
 )
+target_include_directories(railsim2 PRIVATE "${CMAKE_SOURCE_DIR}/port")
 target_compile_options(railsim2 PRIVATE -Wall -Wextra)
 target_compile_definitions(railsim2 PRIVATE
   RS2_PORTABLE_COMPILE_FIREWALL=1
@@ -150,6 +180,7 @@ set(RS2_ROUNDTRIP_SOURCES
   port/rs2_roundtrip_seams.cpp
   port/rs2_roundtrip_ptr.cpp
   port/rs2_roundtrip_color.cpp
+  port/d3d8_texture.cpp
   port/rs2_float_lexeme.cpp
   port/path.cpp
   port/rs2_text.cpp
@@ -230,9 +261,20 @@ set_tests_properties(rs2_roundtrip PROPERTIES
   SKIP_RETURN_CODE 77
 )
 
-add_test(NAME rs2_headless_start
+if(NOT (RS2_HAVE_SDL2 AND RS2_HAVE_OPENGL))
+  add_test(NAME rs2_headless_start
+    COMMAND "${CMAKE_COMMAND}" "-DRAILSIM2=$<TARGET_FILE:railsim2>"
+      -P "${CMAKE_SOURCE_DIR}/port/railsim2_headless_test.cmake"
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
+endif()
+# RS2_NULL_DEVICE start (#214). The game writes Config.txt, Picture/ and
+# Video/ under its data directory on the way out, so the script runs it on a
+# fresh copy under the build tree rather than on Distribution/.
+add_test(NAME rs2_null_device_start
   COMMAND "${CMAKE_COMMAND}" "-DRAILSIM2=$<TARGET_FILE:railsim2>"
-    -P "${CMAKE_SOURCE_DIR}/port/railsim2_headless_test.cmake"
+    "-DDATA_SOURCE=${CMAKE_SOURCE_DIR}/Distribution/en/RailSim2"
+    "-DDATA_COPY=${CMAKE_BINARY_DIR}/rs2_null_device_start/RailSim2"
+    -P "${CMAKE_SOURCE_DIR}/port/railsim2_null_device_test.cmake"
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}")
 add_test(NAME rs2_whole_archive_members
   COMMAND "${CMAKE_COMMAND}" "-DRAILSIM2=$<TARGET_FILE:railsim2>" "-DNM=${CMAKE_NM}"
@@ -446,6 +488,7 @@ add_test(NAME rs2_ffp_window_self_test COMMAND rs2_ffp_window_test --self-test)
 # window is S_OK; DrawPrimitiveUP still records on the CPU.
 add_executable(rs2_ffp_device_test
   port/ffp_device_test.cpp
+  port/d3d8_texture.cpp
   port/ffp_gl.cpp
   port/ffp_window.cpp
   port/ffp_program.cpp
@@ -471,6 +514,7 @@ add_test(NAME rs2_ffp_device_self_test COMMAND rs2_ffp_device_test --self-test)
 if(RS2_RUNTIME AND RS2_HAVE_SDL2 AND RS2_HAVE_OPENGL)
   add_executable(rs2_ffp_smoke
     port/ffp_smoke.cpp
+    port/d3d8_texture.cpp
     port/ffp_gl.cpp
     port/ffp_window.cpp
     port/ffp_program.cpp
@@ -488,6 +532,30 @@ if(RS2_RUNTIME AND RS2_HAVE_SDL2 AND RS2_HAVE_OPENGL)
     RS2_HAVE_OPENGL=1
     RS2_HAVE_SDL2=1)
   target_link_libraries(rs2_ffp_smoke PRIVATE OpenGL::GL SDL2::SDL2)
+endif()
+
+# Runtime-only: the SDL input poll and the inactive message wait discard the
+# input events nothing reads, so SDL_QUIT still queues after a flood (#212).
+# Not a ctest: it needs a video driver. The runtime workflow runs it on Linux
+# under Xvfb.
+if(RS2_RUNTIME AND RS2_HAVE_SDL2)
+  add_executable(rs2_input_sdl_test
+    port/rs2_input_sdl_test.cpp
+    port/rs2_input_sdl.cpp
+    port/rs2_msg.cpp
+    port/rs2_msg_sdl.cpp
+    port/ffp_window.cpp)
+  target_include_directories(rs2_input_sdl_test SYSTEM BEFORE PRIVATE
+    "${CMAKE_SOURCE_DIR}/port/stub")
+  target_include_directories(rs2_input_sdl_test PRIVATE "${CMAKE_SOURCE_DIR}/port")
+  target_compile_features(rs2_input_sdl_test PRIVATE cxx_std_17)
+  target_compile_options(rs2_input_sdl_test PRIVATE -Wall -Wextra)
+  target_compile_definitions(rs2_input_sdl_test PRIVATE
+    RS2_PORTABLE_COMPILE_FIREWALL=1
+    NOMINMAX
+    RS2_HAVE_OPENGL=0
+    RS2_HAVE_SDL2=1)
+  target_link_libraries(rs2_input_sdl_test PRIVATE SDL2::SDL2)
 endif()
 
 # CP932 <-> UTF-8 and closed _mbsicmp replacement (#75). No SDL.
@@ -532,7 +600,7 @@ add_test(NAME rs2_wave_load_distribution COMMAND rs2_wave_load_test
 set_tests_properties(rs2_wave_load_distribution PROPERTIES SKIP_RETURN_CODE 77)
 
 # CheckTexTrans: texture file name -> transparent colour, Windows DWORD values (#182). No D3D.
-add_executable(rs2_tex_trans_test port/tex_trans_test.cpp lib/texture.cpp
+add_executable(rs2_tex_trans_test port/tex_trans_test.cpp lib/texture.cpp port/d3d8_texture.cpp port/d3d8_image.cpp
   port/path.cpp port/rs2_text.cpp)
 target_include_directories(rs2_tex_trans_test SYSTEM BEFORE PRIVATE
   "${CMAKE_SOURCE_DIR}/port/stub")
@@ -622,3 +690,188 @@ target_compile_options(rs2_d3dx_math_test PRIVATE -Wall -Wextra)
 target_compile_definitions(rs2_d3dx_math_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
 
 add_test(NAME rs2_d3dx_math_self_test COMMAND rs2_d3dx_math_test --self-test)
+
+# Exercise the same TrainGroup code as the game, without RS2_ROUNDTRIP.
+add_executable(rs2_traingroup_test port/traingroup_test.cpp)
+target_include_directories(rs2_traingroup_test SYSTEM BEFORE PRIVATE
+  "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_traingroup_test PRIVATE
+  "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/lib" "${CMAKE_SOURCE_DIR}/port")
+target_compile_options(rs2_traingroup_test PRIVATE
+  -Wall -Wextra -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_traingroup_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+target_link_libraries(rs2_traingroup_test PRIVATE railsim2_native)
+add_test(NAME rs2_traingroup_self_test COMMAND rs2_traingroup_test "${RS2_ROUNDTRIP_FIXTURE}")
+set_tests_properties(rs2_traingroup_self_test PROPERTIES SKIP_RETURN_CODE 77)
+
+add_executable(rs2_d3d8_texture_test port/d3d8_texture_test.cpp)
+target_include_directories(rs2_d3d8_texture_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_compile_definitions(rs2_d3d8_texture_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX
+  RS2_HAVE_PNG=$<BOOL:${RS2_HAVE_PNG}> RS2_HAVE_SDL2=$<BOOL:${RS2_HAVE_SDL2}>)
+target_link_libraries(rs2_d3d8_texture_test PRIVATE railsim2_native)
+add_test(NAME rs2_d3d8_texture_self_test COMMAND rs2_d3d8_texture_test
+  "${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2/Surface/Default/Spring.png")
+
+add_executable(rs2_sample_test port/sample_test.cpp)
+target_include_directories(rs2_sample_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_sample_test PRIVATE . lib port)
+target_compile_options(rs2_sample_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_sample_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+target_link_libraries(rs2_sample_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+if(RS2_HAVE_OPENGL AND RS2_HAVE_SDL2 AND RS2_HAVE_PNG)
+  target_compile_definitions(rs2_sample_test PRIVATE RS2_SAMPLE_GL=1)
+  target_link_libraries(rs2_sample_test PRIVATE OpenGL::GL PNG::PNG SDL2::SDL2)
+  add_custom_target(sample_gl
+    COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_sample_test>" -DLIVE=ON
+      "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2"
+      "-DWORK=${CMAKE_BINARY_DIR}/sample_gl" -P "${CMAKE_SOURCE_DIR}/port/sample_test.cmake"
+    DEPENDS rs2_sample_test VERBATIM)
+endif()
+add_test(NAME rs2_sample_jp
+  COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_sample_test>"
+    "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2"
+    "-DWORK=${CMAKE_BINARY_DIR}/sample_jp" -P "${CMAKE_SOURCE_DIR}/port/sample_test.cmake")
+
+# The check preset tests the CPU atlas compositor without a font dependency.
+if(RS2_HAVE_FREETYPE)
+  target_link_libraries(railsim2_native PRIVATE Freetype::Freetype)
+endif()
+target_sources(railsim2_native PRIVATE port/rs2_font.cpp)
+target_sources(rs2_tex_trans_test PRIVATE port/rs2_font.cpp)
+target_compile_definitions(railsim2_native PRIVATE RS2_HAVE_FREETYPE=$<BOOL:${RS2_HAVE_FREETYPE}>)
+
+add_executable(rs2_font_test port/rs2_font_test.cpp)
+target_include_directories(rs2_font_test SYSTEM BEFORE PRIVATE
+  "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_font_test PRIVATE
+  "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/lib" "${CMAKE_SOURCE_DIR}/port")
+target_compile_options(rs2_font_test PRIVATE
+  -Wall -Wextra -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_font_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX
+  RS2_HAVE_FREETYPE=$<BOOL:${RS2_HAVE_FREETYPE}>)
+target_link_libraries(rs2_font_test PRIVATE railsim2_native)
+add_test(NAME rs2_font_self_test COMMAND rs2_font_test)
+
+# Indexed X-file mesh for rendering, picking and shadow geometry.
+target_sources(railsim2_native PRIVATE port/d3d8_mesh.cpp)
+add_executable(rs2_d3d8_mesh_test port/d3d8_mesh_test.cpp)
+target_include_directories(rs2_d3d8_mesh_test SYSTEM BEFORE PRIVATE
+  "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_d3d8_mesh_test PRIVATE
+  "${CMAKE_SOURCE_DIR}" "${CMAKE_SOURCE_DIR}/lib" "${CMAKE_SOURCE_DIR}/port")
+target_compile_options(rs2_d3d8_mesh_test PRIVATE
+  -Wall -Wextra -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_d3d8_mesh_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+target_link_libraries(rs2_d3d8_mesh_test PRIVATE railsim2_native)
+add_test(NAME rs2_d3d8_mesh_self_test COMMAND rs2_d3d8_mesh_test "${CMAKE_SOURCE_DIR}/Distribution")
+set_tests_properties(rs2_d3d8_mesh_self_test PROPERTIES SKIP_RETURN_CODE 77)
+
+# OpenAL remains optional. The wave tests exercise the silent fallback even
+# when the native runtime and the muted playback smoke use a real context.
+target_sources(rs2_wave_load_test PRIVATE lib/sound.cpp)
+if(RS2_HAVE_OPENAL)
+  # FindOpenAL gained an imported target in CMake 3.25.
+  if(NOT TARGET OpenAL::OpenAL)
+    add_library(OpenAL::OpenAL INTERFACE IMPORTED)
+    target_include_directories(OpenAL::OpenAL INTERFACE "${OPENAL_INCLUDE_DIR}")
+    target_link_libraries(OpenAL::OpenAL INTERFACE "${OPENAL_LIBRARY}")
+  endif()
+  target_compile_definitions(railsim2_native PRIVATE RS2_HAVE_OPENAL=1)
+  target_link_libraries(railsim2_native PRIVATE OpenAL::OpenAL)
+  add_executable(rs2_audio_smoke port/rs2_audio_smoke.cpp port/rs2_audio.cpp)
+  target_compile_definitions(rs2_audio_smoke PRIVATE RS2_HAVE_OPENAL=1 RS2_AUDIO_SMOKE=1)
+  target_compile_options(rs2_audio_smoke PRIVATE -Wall -Wextra)
+  target_link_libraries(rs2_audio_smoke PRIVATE OpenAL::OpenAL)
+endif()
+
+# Injected client coordinates exercise the real game cursor without a window.
+if(NOT RS2_HAVE_SDL2)
+  add_executable(rs2_input_cursor_test port/rs2_input_cursor_test.cpp)
+  target_include_directories(rs2_input_cursor_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+  target_include_directories(rs2_input_cursor_test PRIVATE . lib port)
+  target_compile_options(rs2_input_cursor_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+  target_compile_definitions(rs2_input_cursor_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+  target_link_libraries(rs2_input_cursor_test PRIVATE railsim2_native)
+  add_test(NAME rs2_input_cursor_self_test COMMAND rs2_input_cursor_test)
+endif()
+
+if(TARGET rs2_input_sdl_test)
+  target_sources(rs2_input_sdl_test PRIVATE port/rs2_ime.cpp port/rs2_text.cpp)
+  target_link_libraries(rs2_input_sdl_test PRIVATE Iconv::Iconv)
+endif()
+
+if(NOT RS2_HAVE_SDL2)
+  add_executable(rs2_ime_edit_test port/rs2_ime_edit_test.cpp)
+  target_include_directories(rs2_ime_edit_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+  target_include_directories(rs2_ime_edit_test PRIVATE . lib port)
+  target_compile_options(rs2_ime_edit_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+  target_compile_definitions(rs2_ime_edit_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+  target_link_libraries(rs2_ime_edit_test PRIVATE railsim2_native)
+  add_test(NAME rs2_ime_edit_self_test COMMAND rs2_ime_edit_test)
+endif()
+
+# Game layout filenames are CP932, native directories and CLI paths are UTF-8.
+target_sources(railsim2_native PRIVATE port/layout_path.cpp)
+target_sources(rs2_roundtrip PRIVATE port/layout_path.cpp)
+target_sources(rs2_path_test PRIVATE port/layout_path.cpp port/rs2_text.cpp)
+target_link_libraries(rs2_path_test PRIVATE Iconv::Iconv)
+
+if(EXISTS "${RS2_ROUNDTRIP_FIXTURE}")
+  add_test(NAME rs2_missing_station_plugin
+    COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_roundtrip>"
+      "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/en/RailSim2"
+      "-DWORK=${CMAKE_BINARY_DIR}/missing_station/RailSim2"
+      -P "${CMAKE_SOURCE_DIR}/port/missing_station_test.cmake")
+endif()
+
+# Mesh, texture and wave paths in plugin scripts and .x files are CP932.
+target_sources(rs2_wave_load_test PRIVATE port/rs2_text.cpp)
+target_link_libraries(rs2_wave_load_test PRIVATE Iconv::Iconv)
+add_test(NAME rs2_plugin_path_test
+  COMMAND python3 "${CMAKE_SOURCE_DIR}/port/plugin_path_test.py"
+    "${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2"
+    "$<TARGET_FILE:rs2_sample_test>" "$<TARGET_FILE:rs2_roundtrip>" "${RS2_HAVE_PNG}")
+
+# Capture the rendered client area before Present, with no GDI or VfW.
+target_sources(railsim2_native PRIVATE port/rs2_capture.cpp)
+add_executable(rs2_capture_test port/rs2_capture_test.cpp)
+target_include_directories(rs2_capture_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_capture_test PRIVATE . lib port)
+target_compile_options(rs2_capture_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_capture_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+target_link_libraries(rs2_capture_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+set(RS2_CAPTURE_COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_capture_test>"
+  "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "-DWORK=${CMAKE_BINARY_DIR}/capture")
+if(RS2_HAVE_OPENGL AND RS2_HAVE_SDL2)
+  target_link_libraries(rs2_capture_test PRIVATE SDL2::SDL2)
+  target_compile_definitions(rs2_capture_test PRIVATE RS2_CAPTURE_LIVE=1)
+  add_custom_target(rs2_capture_gl_smoke COMMAND ${RS2_CAPTURE_COMMAND}
+    -DLIVE=ON -P "${CMAKE_SOURCE_DIR}/port/rs2_capture_test.cmake"
+    DEPENDS rs2_capture_test VERBATIM)
+elseif(NOT RS2_HAVE_SDL2)
+  add_test(NAME rs2_capture_self_test COMMAND ${RS2_CAPTURE_COMMAND}
+    -P "${CMAKE_SOURCE_DIR}/port/rs2_capture_test.cmake")
+endif()
+
+# Build a new layout in-game and run its two-car train before and after reload.
+add_executable(rs2_new_layout_test port/new_layout_test.cpp)
+target_include_directories(rs2_new_layout_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_new_layout_test PRIVATE . lib port)
+target_compile_options(rs2_new_layout_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_new_layout_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX
+  RS2_HAVE_SDL2=$<BOOL:${RS2_HAVE_SDL2}>)
+target_link_libraries(rs2_new_layout_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+add_test(NAME rs2_new_layout COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_new_layout_test>"
+  "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "-DWORK=${CMAKE_BINARY_DIR}/new_layout"
+  -P "${CMAKE_SOURCE_DIR}/port/new_layout_test.cmake")
+
+if(NOT RS2_HAVE_SDL2)
+  add_executable(rs2_file_menu_test port/file_menu_test.cpp)
+  target_include_directories(rs2_file_menu_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+  target_include_directories(rs2_file_menu_test PRIVATE . lib port)
+  target_compile_options(rs2_file_menu_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+  target_compile_definitions(rs2_file_menu_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+  target_link_libraries(rs2_file_menu_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+  add_test(NAME rs2_file_menu_test COMMAND python3 "${CMAKE_SOURCE_DIR}/port/file_menu_test.py"
+    "${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "$<TARGET_FILE:rs2_file_menu_test>")
+endif()

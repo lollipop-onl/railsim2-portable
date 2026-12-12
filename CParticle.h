@@ -46,9 +46,9 @@ private:
 	float m_OldSpeed;		//	前回速度
 	VEC3 m_OldPos;			//	前回基準座標
 public:
-	CParticleState(){ Reset(); }
-	void Reset(){ m_EmissionCredit = -1.0f; }
-	void Confirm(){ if(!m_ApplyFlag) m_EmissionCredit = -1.0f; }
+	CParticleState(): m_ApplyFlag(false), m_OldPos(0.0f, 0.0f, 0.0f){ Reset(); }
+	void Reset(){ m_EmissionCredit = m_OldSpeed = -1.0f; }
+	void Confirm(){ if(!m_ApplyFlag) Reset(); }
 	char *Read(char *);
 	void Save(FILE *, char *);
 };

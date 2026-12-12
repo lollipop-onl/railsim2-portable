@@ -9,7 +9,6 @@ void ReleaseCaptureRS();
 void VideoCapture(int, CSceneryMode *);
 void CountPicture();
 void CountVideoBMP();
-void CountVideoAVI();
 void StartVideoCapture();
 void StopVideoCapture();
 

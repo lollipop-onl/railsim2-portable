@@ -1,10 +1,11 @@
-// Closed FVF decode + CPU VB + DrawPrimitiveUP ring (#74). Draw stays a no-op.
+// Closed FVF decode + CPU vertex buffers and shared primitive record ring.
 
 #include "ffp_fvf.h"
 
 #include "ffp_state.h"
 
-#include <cstring>
+#include <limits>
+#include <new>
 #include <vector>
 
 namespace {
@@ -75,37 +76,72 @@ bool decode_layout(DWORD fvf, Rs2FfpLayout *out) {
 	return true;
 }
 
-bool vertex_count(DWORD prim_type, UINT prim_count, UINT *out) {
-	if (!out || prim_count == 0) return false;
+std::uint64_t vertex_count(DWORD prim_type, std::uint64_t prim_count) {
+	if (!prim_count) return 0;
 	switch (prim_type) {
 	case D3DPT_POINTLIST:
-		*out = prim_count;
-		return true;
+		return prim_count;
 	case D3DPT_LINELIST:
-		*out = prim_count * 2u;
-		return true;
+		return prim_count * 2;
 	case D3DPT_LINESTRIP:
-		*out = prim_count + 1u;
-		return true;
+		return prim_count + 1;
 	case D3DPT_TRIANGLELIST:
-		*out = prim_count * 3u;
-		return true;
+		return prim_count * 3;
 	case D3DPT_TRIANGLESTRIP:
 	case D3DPT_TRIANGLEFAN:
-		*out = prim_count + 2u;
-		return true;
+		return prim_count + 2;
 	default:
-		return false;
+		return 0;
 	}
 }
 
+HRESULT record_primitives(DWORD type, UINT count, const void *data, UINT stride,
+                          UINT available);
+
 }  // namespace
 
-struct Rs2FfpVertexBuffer {
-	DWORD fvf = 0;
+struct Rs2FfpVertexBuffer final : IDirect3DVertexBuffer8 {
+	ULONG refs = 1;
+	DWORD fvf;
 	std::vector<unsigned char> bytes;
 	bool locked = false;
+
+	Rs2FfpVertexBuffer(UINT length, DWORD format) : fvf(format), bytes(length) {}
+
+	ULONG AddRef() override { return ++refs; }
+	ULONG Release() override {
+		const ULONG left = --refs;
+		if (!left) delete this;
+		return left;
+	}
+
+	HRESULT Lock(UINT offset, UINT size, BYTE **data, DWORD flags) override {
+		if (!data) return D3DERR_INVALIDCALL;
+		void *p = nullptr;
+		const HRESULT hr = rs2_ffp_vb_lock(this, offset, size, &p, flags);
+		*data = static_cast<BYTE *>(p);
+		return hr;
+	}
+	HRESULT Unlock() override { return rs2_ffp_vb_unlock(this); }
+	UINT rs2_stride() const override { return rs2_ffp_stride(fvf); }
+	HRESULT rs2_record(D3DPRIMITIVETYPE type, UINT start, UINT count) override {
+		if (locked || fvf != g_fvf) return D3DERR_INVALIDCALL;
+		const UINT stride = rs2_stride();
+		const std::uint64_t offset = static_cast<std::uint64_t>(start) * stride;
+		if (offset >= bytes.size()) return D3DERR_INVALIDCALL;
+		return record_primitives(type, count, bytes.data() + offset, stride,
+		                         static_cast<UINT>(bytes.size() - offset));
+	}
 };
+
+HRESULT IDirect3DDevice8::CreateVertexBuffer(UINT length, DWORD, DWORD fvf, DWORD,
+                                            IDirect3DVertexBuffer8 **out) {
+	if (!out) return D3DERR_INVALIDCALL;
+	Rs2FfpVertexBuffer *vb = nullptr;
+	const HRESULT hr = rs2_ffp_vb_create(length, fvf, &vb);
+	*out = vb;
+	return hr;
+}
 
 bool rs2_ffp_is_closed(DWORD fvf) {
 	switch (fvf) {
@@ -117,6 +153,7 @@ bool rs2_ffp_is_closed(DWORD fvf) {
 	case RS2_FVF_N:
 	case RS2_FVF_NX:
 	case RS2_FVF_NX2:
+	case RS2_FVF_S:
 		return true;
 	default:
 		return false;
@@ -135,23 +172,28 @@ UINT rs2_ffp_stride(DWORD fvf) {
 }
 
 HRESULT rs2_ffp_vb_create(UINT length, DWORD fvf, Rs2FfpVertexBuffer **out) {
-	if (!out || length == 0 || !rs2_ffp_is_closed(fvf)) return E_FAIL;
-	auto *vb = new Rs2FfpVertexBuffer;
-	vb->fvf = fvf;
-	vb->bytes.assign(length, 0);
-	vb->locked = false;
-	*out = vb;
+	if (!out) return D3DERR_INVALIDCALL;
+	*out = nullptr;
+	if (!length || !rs2_ffp_is_closed(fvf)) return D3DERR_INVALIDCALL;
+	try {
+		*out = new Rs2FfpVertexBuffer(length, fvf);
+	} catch (const std::bad_alloc &) {
+		return E_FAIL;
+	}
 	return S_OK;
 }
 
-void rs2_ffp_vb_release(Rs2FfpVertexBuffer *vb) { delete vb; }
+void rs2_ffp_vb_release(Rs2FfpVertexBuffer *vb) {
+	if (vb) vb->Release();
+}
 
 HRESULT rs2_ffp_vb_lock(Rs2FfpVertexBuffer *vb, UINT offset, UINT size, void **pp,
                         DWORD) {
-	if (!vb || !pp || vb->locked) return E_FAIL;
-	if (offset > vb->bytes.size()) return E_FAIL;
-	const UINT n = size ? size : static_cast<UINT>(vb->bytes.size() - offset);
-	if (offset + n > vb->bytes.size()) return E_FAIL;
+	if (!pp) return D3DERR_INVALIDCALL;
+	*pp = nullptr;
+	if (!vb || vb->locked || offset >= vb->bytes.size() ||
+	    size > vb->bytes.size() - offset)
+		return D3DERR_INVALIDCALL;
 	vb->locked = true;
 	*pp = vb->bytes.data() + offset;
 	return S_OK;
@@ -177,14 +219,16 @@ HRESULT rs2_ffp_set_fvf(DWORD fvf) {
 
 DWORD rs2_ffp_current_fvf() { return g_fvf; }
 
-HRESULT rs2_ffp_draw_primitive_up(DWORD prim_type, UINT prim_count, const void *data,
-                                  UINT stride) {
+namespace {
+
+HRESULT record_primitives(DWORD prim_type, UINT prim_count, const void *data,
+                          UINT stride, UINT available) {
 	Rs2FfpLayout layout;
 	if (!data || !rs2_ffp_layout(g_fvf, &layout)) return E_FAIL;
 	if (stride != layout.stride) return E_FAIL;
-	UINT nvert = 0;
-	if (!vertex_count(prim_type, prim_count, &nvert)) return E_FAIL;
-	const UINT bytes = nvert * stride;
+	const std::uint64_t total = vertex_count(prim_type, prim_count) * stride;
+	if (!total || total > available) return D3DERR_INVALIDCALL;
+	const UINT bytes = static_cast<UINT>(total);
 	const std::uint64_t key = rs2_ffp_shader_key(g_fvf);
 	Rs2FfpProgramHandle program = nullptr;
 	if (!rs2_ffp_program_for_key(key, &program)) return E_FAIL;
@@ -204,6 +248,14 @@ HRESULT rs2_ffp_draw_primitive_up(DWORD prim_type, UINT prim_count, const void *
 	g_head = (g_head + 1u) % kUpRing;
 	if (g_count < kUpRing) ++g_count;
 	return S_OK;
+}
+
+}  // namespace
+
+HRESULT rs2_ffp_draw_primitive_up(DWORD prim_type, UINT prim_count, const void *data,
+                                  UINT stride) {
+	return record_primitives(prim_type, prim_count, data, stride,
+	                         std::numeric_limits<UINT>::max());
 }
 
 void rs2_ffp_up_reset() {

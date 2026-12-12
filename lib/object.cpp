@@ -661,13 +661,9 @@ BOOL CObject::Pick(VEC3 pos, VEC3 dir, VEC3 *hit, VEC3 tri[3], int inv){
 	if(prim_size==2){
 		WORD* pInd = (WORD*)pIndTmp;
 		PROC_FACES();
-/*	}else if(prim_size==4){
-		DWORD* pInd = (DWORD*)pIndTmp;
-	//	ErrorDialog("%d %d %d\n%d %d %d\n%d %d %d\n%d %d %d\n%d %d %d\n%d %d %d\n...",
-	//		pInd[0+0],  pInd[0+1],  pInd[0+2],  pInd[3+0],  pInd[3+1],  pInd[3+2],
-	//		pInd[6+0],  pInd[6+1],  pInd[6+2],  pInd[9+0],  pInd[9+1],  pInd[9+2],
-	//		pInd[12+0], pInd[12+1], pInd[12+2], pInd[15+0], pInd[15+1], pInd[15+2]);
-		PROC_FACES();*/
+	}else if(prim_size==4){
+		UINT* pInd = (UINT*)pIndTmp;
+		PROC_FACES();
 	}else{
 		ErrorDialog("UNEXPECTED INDEX BUFFER FORMAT: %d", prim_size);
 	}

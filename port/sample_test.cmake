@@ -1,0 +1,61 @@
+if(NOT EXE OR NOT SOURCE OR NOT WORK OR NOT EXISTS "${SOURCE}/Layout/Sample.rs2")
+  message(FATAL_ERROR "Missing test executable, workspace or sample")
+endif()
+file(MAKE_DIRECTORY "${WORK}")
+file(COPY "${SOURCE}/" DESTINATION "${WORK}/RailSim2")
+file(REMOVE "${WORK}/RailSim2/Config.txt" "${WORK}/RailSim2/Layout/ソラ.rs2" "${WORK}/sample.png" "${WORK}/train.png")
+if(LIVE)
+  unset(ENV{RS2_NULL_DEVICE})
+else()
+  set(ENV{RS2_NULL_DEVICE} 1)
+endif()
+execute_process(COMMAND "${EXE}" "${WORK}/RailSim2" WORKING_DIRECTORY "${WORK}"
+  TIMEOUT 90 RESULT_VARIABLE result ERROR_FILE "${WORK}/sample.log")
+file(STRINGS "${WORK}/sample.log" summary REGEX "^sample: ")
+message(STATUS "${summary}")
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "Sample exited with ${result}. See ${WORK}/sample.log")
+endif()
+# Config.txt is CP932. The next process checks the saved LastFile by loading it.
+if(NOT EXISTS "${WORK}/RailSim2/Layout/ソラ.rs2")
+  message(FATAL_ERROR "The game did not persist the edited layout")
+endif()
+# The steam locomotive has three emitters. A non-finite emission credit
+# breaks the next load even if the train itself moved correctly.
+file(STRINGS "${WORK}/RailSim2/Layout/ソラ.rs2" emitters
+  REGEX "^[ \t]*ParticleState = 0[.][0-9]+,")
+list(LENGTH emitters emitter_count)
+if(NOT emitter_count EQUAL 3)
+  message(FATAL_ERROR "Expected three fractional particle emission credits, got ${emitter_count}")
+endif()
+# Each Address is a key in one shared lookup table across all object types.
+file(STRINGS "${WORK}/RailSim2/Layout/ソラ.rs2" addresses
+  REGEX "^[ \t]*Address = [0-9a-fA-F]+;")
+list(TRANSFORM addresses REPLACE "^[ \t]*Address = ([0-9a-fA-F]+);" "\\1")
+list(LENGTH addresses count)
+list(REMOVE_DUPLICATES addresses)
+list(LENGTH addresses unique_count)
+list(FIND addresses "00000000" null_index)
+if(NOT count OR NOT count EQUAL unique_count OR NOT null_index EQUAL -1)
+  message(FATAL_ERROR "Expected unique non-zero layout addresses, got ${unique_count} unique out of ${count}")
+endif()
+set(ENV{RS2_NULL_DEVICE} 1)
+execute_process(COMMAND "${EXE}" "${WORK}/RailSim2" reload WORKING_DIRECTORY "${WORK}"
+  TIMEOUT 90 RESULT_VARIABLE result ERROR_FILE "${WORK}/reload.log")
+file(STRINGS "${WORK}/reload.log" summary REGEX "^sample: ")
+message(STATUS "Reload ${summary}")
+if(NOT result STREQUAL "0")
+  message(FATAL_ERROR "Reload exited with ${result}. See ${WORK}/reload.log")
+endif()
+# The train close-up changes which tracks lie inside the selection rectangle.
+# Undo01 is the snapshot taken just before undo, before any reload.
+set(limits_re "^[ \t]*SpeedLimit = 65;")
+file(STRINGS "${WORK}/RailSim2/Undo/Undo00.rs2" original REGEX "${limits_re}")
+file(STRINGS "${WORK}/RailSim2/Undo/Undo01.rs2" edited REGEX "${limits_re}")
+file(STRINGS "${WORK}/RailSim2/Undo/Verify.rs2" reloaded REGEX "${limits_re}")
+list(LENGTH edited limit_count)
+if(original OR NOT limit_count OR NOT "${edited}" STREQUAL "${reloaded}" OR
+   (NOT LIVE AND NOT limit_count EQUAL 4))
+  message(FATAL_ERROR "Track speed limits changed across undo, redo or restart")
+endif()
+message(STATUS "Verified 65 km/h speed limit on ${limit_count} tracks after reload")
