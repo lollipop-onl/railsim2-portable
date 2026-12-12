@@ -31,8 +31,9 @@ VEC3 initial[5];
 double start_time;
 bool passed;
 bool reload;
-constexpr char saved[] = "Portable.rs2";
-char new_name[] = "Portable express";
+// The second byte of the first character is 0x5c, a backslash in ASCII.
+constexpr char saved[] = "\x83\x5c\x83\x89.rs2";
+char new_name[] = "\x8e\x8e\x8c\xb1\x93\xc1\x8b\x7d";
 
 #if RS2_SAMPLE_GL
 bool snapshot(const char *path) {
@@ -57,7 +58,14 @@ bool snapshot(const char *path) {
 #endif
 
 void observe(UINT count) {
-	if (count > 150) { PostQuitMessage(0); return; }
+	if (count > 150) {
+		std::fprintf(stderr, "sample: timed out waiting for %s, layout=%s modal=%d\n",
+		             reload ? "saved layout" : "Sample.rs2",
+		             !g_SaveFile ? "missing" : !*g_SaveFile->GetFileName() ? "untitled" : "other",
+		             !!g_ModalDialog);
+		PostQuitMessage(0);
+		return;
+	}
 	if (!g_SaveFile || std::strcmp(g_SaveFile->GetFileName(), reload ? saved : "Sample.rs2")) return;
 	unsigned placed = 0;
 	for (auto *g = g_SaveFile->GetTrainGroup(); g; g = g->Next())
@@ -68,11 +76,19 @@ void observe(UINT count) {
 	for (auto *g = g_SaveFile->GetTrainGroup(); g; g = g->Next()) {
 		if (!g->IsSet()) continue;
 		const auto cars = g->GetTrainByVector();
-		if (cars.empty()) { PostQuitMessage(0); return; }
+		if (cars.empty()) {
+			std::fprintf(stderr, "sample: empty train group %u\n", index);
+			PostQuitMessage(0);
+			return;
+		}
 		const auto pos = cars.front()->GetPos();
 		if (!frames) initial[index] = pos;
 		const float distance = V3Len(&(pos - initial[index++]));
-		if (!std::isfinite(distance)) { PostQuitMessage(0); return; }
+		if (!std::isfinite(distance)) {
+			std::fprintf(stderr, "sample: invalid position in group %u\n", index);
+			PostQuitMessage(0);
+			return;
+		}
 		if (distance > 0.01f) ++moved;
 	}
 	++frames;
@@ -107,6 +123,7 @@ void observe(UINT count) {
 			passed = false;
 			for (auto *g = g_SaveFile->GetTrainGroup(); g; g = g->Next())
 				if (std::strcmp(g->GetName(), new_name) == 0) passed = true;
+			if (!passed) std::fprintf(stderr, "sample: missing edited train name\n");
 		} else if (passed) {
 			g_SaveFile->GetTrainGroup()->SetName(new_name);
 			passed = g_SaveFile->Save(saved, "Layout", true, true) == 0;

@@ -38,10 +38,31 @@ int self_test() {
 	            "null -> 00000000"))
 		return 1;
 
-	// High bits truncated to low 32 for write interop.
+	// Outside a layout save, formatting a raw ID retains its low 32 bits.
 	void *wide = reinterpret_cast<void *>(static_cast<uintptr_t>(0x7fff00000195DCA8ull));
 	if (!expect(rs2_format_ptr(buf, sizeof(buf), wide) && std::strcmp(buf, "0195dca8") == 0,
 	            "truncate high bits"))
+		return 1;
+
+	{
+		Rs2SaveIds save;
+		if (!expect(rs2_ptr32(nullptr) == 0 && rs2_ptr32(sample) == 1,
+		            "a new layout reserves zero for null")) return 1;
+		if (sizeof(uintptr_t) > 4) {
+			const void *zero_low = reinterpret_cast<void *>(static_cast<uintptr_t>(0x100000000ull));
+			if (!expect(rs2_format_ptr(buf, sizeof(buf), wide) &&
+			                std::strcmp(buf, "00000002") == 0 && rs2_ptr32(zero_low) == 3,
+			            "equal low words or zero low words never alias a saved ID")) return 1;
+			if (!expect(rs2_ptr32(wide) == 2 && rs2_ptr32(sample) == 1 &&
+			                rs2_ptr32(nullptr) == 0,
+			            "references and definitions reuse the same IDs")) return 1;
+		}
+	}
+	{
+		Rs2SaveIds save;
+		if (!expect(rs2_ptr32(wide) == 1, "IDs start over in the next layout")) return 1;
+	}
+	if (!expect(rs2_ptr32(sample) == 0x0195dca8, "the save table expires with the layout"))
 		return 1;
 
 	void *got = nullptr;

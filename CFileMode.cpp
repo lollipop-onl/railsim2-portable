@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "port/layout_path.h"
 #include "md5.h"
 #include "Script.h"
 #include "Network.h"
@@ -78,17 +79,11 @@ bool CFileListView::ConfirmRename(
 	char *oldname = item->GetString(0);
 	newname = FixFileExt((char *)newname.c_str(), "rs2");
 	if(!rs2_text_icmp((PUCHAR)oldname, (PUCHAR)newname.c_str())) return false;
-	char dir[RS2_PATH_MAX] = {}, from[RS2_PATH_MAX] = {}, to[RS2_PATH_MAX] = {};
-	if(CheckSlash(newname.c_str())
-		|| !rs2_path_join(dir, sizeof(dir), g_BaseDir, LAYOUT_DIRNAME)
-		|| !rs2_path_join(from, sizeof(from), dir, oldname)
-		|| !rs2_path_join(to, sizeof(to), dir, newname.c_str())
-		|| rs2_rename(from, to)){
-		FILE *file = fopen(to, "rb");
-		if(file){
+	const auto result = rs2_rename_layout(g_BaseDir, LAYOUT_DIRNAME, oldname, newname.c_str());
+	if(result!=Rs2LayoutRename::Renamed){
+		if(result==Rs2LayoutRename::Exists){
 			EnqueueCommonDialog(new CSimpleDialog(
 				lang(FileAlreadyExists), (char *)newname.c_str()));
-			fclose(file);
 		}else{
 			EnqueueCommonDialog(new CSimpleDialog(
 				lang(ErrorDuringRename), oldname));
@@ -248,7 +243,7 @@ CPopMenu *CFileMode::Dispatch(
 			void Exec(){
 				if(m_Confirm){
 					char delpath[RS2_PATH_MAX];
-					if(!rs2_path_join(delpath, sizeof(delpath), g_BaseDir, LAYOUT_DIRNAME, m_FileName.c_str())
+					if(!rs2_layout_path(delpath, sizeof(delpath), g_BaseDir, LAYOUT_DIRNAME, m_FileName.c_str())
 						|| rs2_remove(delpath)){
 						EnqueueCommonDialog(new CSimpleDialog(
 							lang(ErrorDuringDelete), (char *)m_FileName.c_str()));
@@ -666,13 +661,13 @@ void CFileMode::ListFile(){
 	if(!rs2_path_join(layoutdir, sizeof(layoutdir), g_BaseDir, LAYOUT_DIRNAME)
 		|| !rs2_is_dir(layoutdir)) return;
 	std::vector<std::string> names;
-	if(!rs2_list_dir(layoutdir, "*.rs2", false, &names)) return;
+	if(!rs2_list_layouts(layoutdir, &names)) return;
 	for(size_t i = 0; i<names.size(); i++){
 		char fpath[RS2_PATH_MAX];
 		FILE *file;
 		m_LayoutInfoList.push_back(CLayoutInfo((char *)names[i].c_str()));
 		CLayoutInfo *nfo = &*m_LayoutInfoList.rbegin();
-		if(rs2_path_join(fpath, sizeof(fpath), layoutdir, names[i].c_str()) &&
+		if(rs2_layout_path(fpath, sizeof(fpath), layoutdir, NULL, names[i].c_str()) &&
 			(file = fopen(fpath, "rb"))){
 			if(!nfo->PreLoadSF(file)){
 				m_LayoutInfoList.pop_back();

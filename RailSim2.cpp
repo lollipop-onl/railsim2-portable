@@ -15,6 +15,7 @@
 #include "CSurfacePlugin.h"
 #include "CEnvPlugin.h"
 #include "CGameMode.h"
+#include "CConfigMode.h"
 
 //	内部定数
 extern const float RAILSIM_VERSION = 2.15f;	//	本体バージョン
@@ -71,7 +72,7 @@ CTexture g_OpeningTexture;	//	オープニング用画像
 /*
  *	オープニングアニメーション
  */
-void Opening(){
+static bool Opening(){
 	static int cnt = 0, loading = 0;
 	while(PeekAllMessage()){
 		ScanInputDevice();
@@ -136,20 +137,16 @@ void Opening(){
 			loading++;
 		}
 		EndScene();
-		if(CheckAlt() && GetKey(DIK_F4)==S_PUSH){
-			ExitProcess(0);
-			break;
-		}
+		if(CheckAlt() && GetKey(DIK_F4)==S_PUSH) return false;
 		SyncFrame();
-		if(cnt>=anim) return;
+		// The last loading frame can also receive a close request.
+		if(cnt>=anim) return PeekAllMessage();
 		cnt++;
 	}
+	return false;
 }
 
-/*
- *	エントリーポイント
- */
-void Main(){
+static CSkinPlugin *PrepareGame(){
 	SetListenerSens(10.0f);
 	SetMasterVolume(/*DSBVOLUME_MAX*/);
 	devSetState(D3DRS_AMBIENTMATERIALSOURCE, D3DMCS_COLOR1);
@@ -230,92 +227,106 @@ void Main(){
 			if(!g_EnvPluginList->LoadOne("Env\\Default\\Env2.txt", "Default", false)
 				|| !(g_Env = g_EnvPluginList->FindAvailable())){
 				ErrorDialog(lang(NoEnvAvailable));
-				return;
+				return NULL;
 			}
 		}
 		if(!(skin = g_SkinPluginList->FindAvailable())){
 			if(!g_SkinPluginList->LoadOne("Skin\\Default_Blue\\Skin2.txt", "Default_Blue", false)
 				|| !(skin = g_SkinPluginList->FindAvailable())){
 				ErrorDialog(lang(NoSkinAvailable));
-				return;
+				return NULL;
 			}
 		}
 	}else{
 		Sleep(500);
-		Opening();
+		if(!Opening()) return NULL;
 		g_RailPluginList->List();
 		if(!(g_Rail = g_RailPluginList->FindPlugin((char *)g_SelectedRailID.c_str())))
 			g_Rail = g_RailPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_TiePluginList->List();
 		if(!(g_Tie = g_TiePluginList->FindPlugin((char *)g_SelectedTieID.c_str())))
 			g_Tie = g_TiePluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_GirderPluginList->List();
 		if(!(g_Girder = g_GirderPluginList->FindPlugin((char *)g_SelectedGirderID.c_str())))
 			g_Girder = g_GirderPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_PierPluginList->List();
 		if(!(g_Pier = g_PierPluginList->FindPlugin((char *)g_SelectedPierID.c_str())))
 			g_Pier = g_PierPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_LinePluginList->List();
 		if(!(g_Line = g_LinePluginList->FindPlugin((char *)g_SelectedLineID.c_str())))
 			g_Line = g_LinePluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_PolePluginList->List();
 		if(!(g_Pole = g_PolePluginList->FindPlugin((char *)g_SelectedPoleID.c_str())))
 			g_Pole = g_PolePluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		void LoadRailwayPluginSetList();
 		LoadRailwayPluginSetList();
-		Opening();
+		if(!Opening()) return NULL;
 		g_TrainPluginList->List();
 		if(!(g_Train = g_TrainPluginList->FindPlugin((char *)g_SelectedTrainID.c_str())))
 			g_Train = g_TrainPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		void LoadTrainGroupTemplateList();
 		LoadTrainGroupTemplateList();
-		Opening();
+		if(!Opening()) return NULL;
 		g_StationPluginList->List();
 		if(!(g_Station = g_StationPluginList->FindPlugin((char *)g_SelectedStationID.c_str())))
 			g_Station = g_StationPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_StructPluginList->List();
 		if(!(g_Struct = g_StructPluginList->FindPlugin((char *)g_SelectedStructID.c_str())))
 			g_Struct = g_StructPluginList->FindAvailable();
-		Opening();
+		if(!Opening()) return NULL;
 		g_SurfacePluginList->List();
 		if(!(g_DefaultSurface = g_SurfacePluginList->FindPlugin("Default"))
 			&& !(g_DefaultSurface = g_SurfacePluginList->FindPlugin((char *)g_SelectedSurfaceID.c_str()))
 			&& !(g_DefaultSurface = g_SurfacePluginList->FindAvailable())){
 			ErrorDialog(lang(NoSurfaceAvailable));
-			return;
+			return NULL;
 		}
-		Opening();
+		if(!Opening()) return NULL;
 		g_EnvPluginList->List();
 		if(!(g_DefaultEnv = g_EnvPluginList->FindPlugin("Default"))
 			&& !(g_DefaultEnv = g_EnvPluginList->FindPlugin((char *)g_SelectedEnvID.c_str()))
 			&& !(g_DefaultEnv = g_EnvPluginList->FindAvailable())){
 			ErrorDialog(lang(NoEnvAvailable));
-			return;
+			return NULL;
 		}
-		Opening();
+		if(!Opening()) return NULL;
 		g_SkinPluginList->List();
 		if(!(skin = g_SkinPluginList->FindPlugin((char *)g_SelectedSkinID.c_str()))
 			&& !(skin = g_SkinPluginList->FindAvailable())){
 			ErrorDialog(lang(NoSkinAvailable));
-			return;
+			return NULL;
 		}
-		Opening();
+		if(!Opening()) return NULL;
 	}
+	return skin;
+}
+
+/*
+ *	エントリーポイント
+ */
+void Main(){
+	CSkinPlugin *skin = PrepareGame();
 	DeleteObject(g_TempFont);
-	skin->SetPreview();
-	CTreeDirElement::InitMenu();
-	g_Cursor.Init();
-	g_CursorLockable = true;
-	InitGrid();
-	CGameMode::MainLoop();
+	if(skin){
+		skin->SetPreview();
+		CTreeDirElement::InitMenu();
+		g_Cursor.Init();
+		g_CursorLockable = true;
+		InitGrid();
+		CGameMode::MainLoop();
+	}else{
+		// WakeUp allocated these before MainLoop took ownership.
+		DELETE_A(g_ConfigBuffer);
+		DELETE_V(g_ConfigMode);
+	}
 	DELETE_V(g_SaveFile);
 	ClipCursor(NULL);
 	CTreeDirElement::FreeMenu();

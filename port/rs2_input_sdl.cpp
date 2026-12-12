@@ -11,6 +11,7 @@
 #if RS2_HAVE_SDL2
 
 #include "ffp_window.h"
+#include "rs2_ime.h"
 
 #include <dinput.h>
 #include <SDL.h>
@@ -162,7 +163,7 @@ void rs2_input_backend_poll_keys(unsigned char out[RS2_INPUT_KEY_COUNT]) {
 		if (!ev.key.repeat && scan < SDL_NUM_SCANCODES && g_scan_to_dik[scan])
 			out[g_scan_to_dik[scan]] = RS2_INPUT_DOWN;
 	});
-	SDL_FlushEvents(SDL_TEXTEDITING, SDL_MOUSEMOTION - 1);
+	rs2_ime_poll();
 }
 
 void rs2_input_backend_poll_mouse(unsigned char btn[RS2_INPUT_BTN_COUNT],

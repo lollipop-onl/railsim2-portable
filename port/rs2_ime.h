@@ -1,12 +1,19 @@
-// Stub IME / TEXTINPUT backend (#100, parent #9).
-// See docs/porting/charset-seams.md. Check preset links this stub only.
-// A later SDL2 TU can replace rs2_ime_backend_* without changing composition
-// / result / ImmGetCompositionStringA-equivalent call shapes.
-//
-// In-process text is UTF-8. ImmGetCompositionStringA-equivalent returns
-// CP932 via rs2_text (Win32-compat boundary).
+// SDL text input and the injected check backend (#9 / #100).
+// SDL composition and result strings stay in UTF-8. Edit controls use CP932.
 
 #pragma once
+
+#include <string>
+
+void rs2_ime_start();
+void rs2_ime_stop();
+void rs2_ime_set_position(int x, int y, int height);
+void rs2_ime_poll();
+#if RS2_HAVE_SDL2
+union SDL_Event;
+void rs2_ime_event(const SDL_Event &event);
+#endif
+std::string rs2_ime_take_commit_cp932();
 
 // Win32 ImmGetCompositionString dwIndex values used by CEditBox.
 // Same numbers as <imm.h>; stub/imm.h does not define these yet.
@@ -24,7 +31,7 @@ enum {
 	RS2_IME_ATTR_TARGET_CONVERTED = 0x01
 };
 
-// --- thin backend (stub here; SDL_TEXTINPUT later) ---
+// --- shared backend ---
 
 void rs2_ime_backend_reset();
 void rs2_ime_backend_set_composition(const char *utf8);

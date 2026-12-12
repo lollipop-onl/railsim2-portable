@@ -3,6 +3,7 @@
 
 #include "rs2_input.h"
 #include "rs2_msg.h"
+#include "rs2_ime.h"
 
 #include <dinput.h>
 #include <SDL.h>
@@ -159,6 +160,24 @@ bool wheel_scrolled_while_inactive_is_not_summed_on_the_first_active_poll() {
 	return ok;
 }
 
+bool focus_text_input() {
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+	rs2_ime_start();
+	SDL_Event ev{};
+	ev.type = SDL_TEXTEDITING;
+	std::strcpy(ev.edit.text, "ni");
+	rs2_ime_event(ev);
+	bool ok = expect(std::strcmp(rs2_ime_composition_utf8(), "ni") == 0, "preedit");
+	ev = {};
+	ev.type = SDL_TEXTINPUT;
+	std::strcpy(ev.text.text, u8"\u65e5");
+	rs2_ime_event(ev);
+	ok &= expect(rs2_ime_take_commit_cp932() == "\x93\xfa" &&
+	             rs2_ime_take_commit_cp932().empty(), "one CP932 commit");
+	rs2_ime_stop();
+	return ok;
+}
+
 bool taps_between_frames() {
 	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
 	SDL_Event ev{};
@@ -232,6 +251,7 @@ int main() {
 	ok = wheel_notches_sum_at_wheel_delta_with_flipped_inverted() && ok;
 	ok = quit_survives_a_flood_while_the_game_waits_inactive() && ok;
 	ok = wheel_scrolled_while_inactive_is_not_summed_on_the_first_active_poll() && ok;
+	ok = focus_text_input() && ok;
 	ok = taps_between_frames() && ok;
 	ok = window_messages() && ok;
 	SDL_Quit();

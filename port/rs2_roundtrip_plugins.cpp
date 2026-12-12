@@ -88,7 +88,13 @@ void CGirderPlugin::SetPreview() {}
 
 void CGirderPlugin::CalcPierPos(VEC3 *, VEC3 *, VEC3 *, VEC3 *) {}
 
-bool CPierPlugin::Load() { return true; }
+bool CPierPlugin::Load() {
+	// CPier::Read still calls SetMesh and Init when plugins are ID-only.
+	m_Direction = false;
+	m_JointMesh = m_HeadMesh = m_BaseMesh = nullptr;
+	m_JointScale = m_HeadScale = m_BaseScale = 1.0f;
+	return true;
+}
 
 void CPierPlugin::SetPreview() {}
 
@@ -233,6 +239,7 @@ void rs2_roundtrip_init_plugins() {
 	g_TiePluginList->ListIdsOnly();
 	g_GirderPluginList->ListIdsOnly();
 	g_PierPluginList->ListIdsOnly();
+	for (auto *pier = g_PierPluginList->Root(); pier; pier = pier->Next()) pier->Load();
 	g_LinePluginList->ListIdsOnly();
 	g_PolePluginList->ListIdsOnly();
 	g_SurfacePluginList->ListIdsOnly();

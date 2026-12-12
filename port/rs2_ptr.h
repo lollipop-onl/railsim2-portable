@@ -13,9 +13,30 @@
 unsigned rs2_ptr32_serial(const void *p);
 inline unsigned rs2_ptr32(const void *p) { return rs2_ptr32_serial(p); }
 #else
-inline unsigned rs2_ptr32(const void *p) {
-	return static_cast<unsigned>(reinterpret_cast<uintptr_t>(p));
-}
+#include <unordered_map>
+
+// All writers in a layout share one address space. Different 64-bit
+// pointers may have identical low words, even across unrelated object types.
+class Rs2SaveIds {
+	std::unordered_map<const void *, unsigned> ids;
+	static inline thread_local Rs2SaveIds *current = nullptr;
+	Rs2SaveIds *previous = current;
+
+public:
+	Rs2SaveIds() { current = this; }
+	~Rs2SaveIds() { current = previous; }
+	Rs2SaveIds(const Rs2SaveIds &) = delete;
+	Rs2SaveIds &operator=(const Rs2SaveIds &) = delete;
+
+	static unsigned id(const void *p) {
+		if (!p) return 0;
+		if (!current) return static_cast<unsigned>(reinterpret_cast<uintptr_t>(p));
+		auto &table = current->ids;
+		return table.try_emplace(p, static_cast<unsigned>(table.size() + 1)).first->second;
+	}
+};
+
+inline unsigned rs2_ptr32(const void *p) { return Rs2SaveIds::id(p); }
 #endif
 
 #ifndef RS2_PTR_FMT

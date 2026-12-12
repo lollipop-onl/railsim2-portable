@@ -1,6 +1,7 @@
 // Path join / list / fullpath self-test (#32, case policy #41). Does not link CSaveFile.
 
 #include "path.h"
+#include "layout_path.h"
 
 #include <cstdio>
 #include <cstring>
@@ -16,6 +17,48 @@ const int kSkip = 77;
 bool expect(bool ok, const char *label) {
 	if (!ok) std::fprintf(stderr, "self-test: %s\n", label);
 	return ok;
+}
+
+bool layout_names(const std::filesystem::path &tmp) {
+	namespace fs = std::filesystem;
+	const auto base = tmp / u8"\u65e5\u672c";
+	const auto dir = base / "Layout";
+	fs::create_directories(dir);
+	const char sora[] = "\x83\x5c\x83\x89.rs2";
+	const auto native = dir / u8"\u30bd\u30e9.rs2";
+	char path[RS2_PATH_MAX];
+	if (!expect(rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", sora) &&
+	            fs::path(path) == native, "CP932 trail 0x5c and UTF-8 base")) return false;
+	FILE *f = rs2_fopen(path, "wb");
+	if (!expect(f != nullptr, "create Japanese layout")) return false;
+	std::fputs("S", f);
+	std::fclose(f);
+
+	std::ofstream(dir / u8"\U0001f686.rs2") << "unsupported";
+	std::vector<std::string> names;
+	if (!expect(rs2_list_layouts(dir.c_str(), &names) && names.size() == 1 && names[0] == sora,
+	            "list only layouts with reversible CP932 basenames")) return false;
+	if (!expect(rs2_layout_path(path, sizeof(path), dir.c_str(), nullptr, names[0].c_str()) &&
+	            std::ifstream(path).get() == 'S', "open listed Japanese layout")) return false;
+
+	for (auto invalid : {"", "..", "../bad.rs2", "\x83\x5c\\bad.rs2", "C:bad.rs2", "\x83"}) {
+		if (!expect(!rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", invalid),
+		            "reject invalid basename")) return false;
+	}
+	if (!expect(!rs2_layout_path(path, 4, base.c_str(), "Layout", sora),
+	            "reject truncated path")) return false;
+
+	std::ofstream(dir / "Other.rs2") << "O";
+	if (!expect(rs2_rename_layout(base.c_str(), "Layout", sora, "") == Rs2LayoutRename::Failed &&
+	            rs2_rename_layout(base.c_str(), "Layout", sora, "Other.rs2") == Rs2LayoutRename::Exists &&
+	            std::ifstream(native).get() == 'S' && std::ifstream(dir / "Other.rs2").get() == 'O',
+	            "invalid or existing rename target preserves both files")) return false;
+	if (!expect(rs2_rename_layout(base.c_str(), "Layout", "Other.rs2", "\x83\x5c.rs2") ==
+	                Rs2LayoutRename::Renamed && !fs::exists(dir / "Other.rs2") &&
+	            std::ifstream(dir / u8"\u30bd.rs2").get() == 'O',
+	            "rename to CP932 basename")) return false;
+	return expect(rs2_layout_path(path, sizeof(path), base.c_str(), "Layout", sora) &&
+	              rs2_remove(path) == 0 && !fs::exists(native), "delete Japanese layout");
 }
 
 int self_test() {
@@ -117,8 +160,9 @@ int self_test() {
 			return 1;
 	}
 
+	bool ok = layout_names(tmp);
 	std::filesystem::remove_all(tmp, ec);
-	return 0;
+	return ok ? 0 : 1;
 }
 
 int list_distribution(const char *root) {

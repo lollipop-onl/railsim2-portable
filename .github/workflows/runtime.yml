@@ -84,3 +84,16 @@ jobs:
         env:
           SDL_VIDEODRIVER: x11
         run: xvfb-run -a -s "-screen 0 640x480x24" ./build/runtime/rs2_input_sdl_test
+
+      - name: Keep sample screenshots and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sample-${{ matrix.os }}
+          if-no-files-found: ignore
+          retention-days: 5
+          path: |
+            build/runtime/sample_*/*.png
+            build/runtime/sample_*/*.log
+            build/runtime/sample_*/RailSim2/Config.txt
+            build/runtime/sample_*/RailSim2/Layout/ソラ.rs2

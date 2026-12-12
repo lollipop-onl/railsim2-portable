@@ -1,4 +1,4 @@
-// Record-only IME / TEXTINPUT backend. No Imm COM, no SDL.
+// Text input for one focused edit box.
 
 #include "rs2_ime.h"
 
@@ -8,16 +8,22 @@
 #include <cstring>
 #include <string>
 
+#if RS2_HAVE_SDL2
+#include <SDL.h>
+#endif
+
 namespace {
 
 std::string g_composition_utf8;
 std::string g_result_utf8;
+std::string g_commits;
+bool g_editing = false;
 int g_open = 0;
 
 const char *as_cstr(const std::string &s) { return s.c_str(); }
 
 int copy_cp932(const std::string &utf8, void *buf, unsigned buf_size) {
-	const std::string cp932 = rs2_utf8_to_cp932(utf8.c_str());
+	const std::string cp932 = rs2_utf8_to_cp932_lossless(utf8.c_str());
 	const unsigned n = static_cast<unsigned>(cp932.size());
 	if (!buf || buf_size == 0) return static_cast<int>(n);
 	const unsigned copy = std::min(n, buf_size);
@@ -30,6 +36,7 @@ int copy_cp932(const std::string &utf8, void *buf, unsigned buf_size) {
 void rs2_ime_backend_reset() {
 	g_composition_utf8.clear();
 	g_result_utf8.clear();
+	g_commits.clear();
 }
 
 void rs2_ime_backend_set_composition(const char *utf8) {
@@ -38,6 +45,7 @@ void rs2_ime_backend_set_composition(const char *utf8) {
 
 void rs2_ime_backend_commit(const char *utf8) {
 	g_result_utf8 = utf8 ? utf8 : "";
+	if (g_editing) g_commits += rs2_utf8_to_cp932_lossless(utf8);
 	g_composition_utf8.clear();
 }
 
@@ -52,6 +60,77 @@ void rs2_ime_stub_commit(const char *utf8) { rs2_ime_backend_commit(utf8); }
 void rs2_ime_stub_clear() { rs2_ime_backend_clear(); }
 
 void rs2_ime_reset() { rs2_ime_backend_reset(); }
+
+void rs2_ime_start() {
+	rs2_ime_reset();
+	g_editing = true;
+#if RS2_HAVE_SDL2
+	if (SDL_WasInit(SDL_INIT_VIDEO)) SDL_StartTextInput();
+#endif
+}
+
+void rs2_ime_stop() {
+	if (!g_editing) return;
+	g_editing = false;
+#if RS2_HAVE_SDL2
+	if (SDL_WasInit(SDL_INIT_VIDEO)) SDL_StopTextInput();
+#endif
+	rs2_ime_reset();
+}
+
+void rs2_ime_set_position(int x, int y, int height) {
+#if RS2_HAVE_SDL2
+	if (g_editing && SDL_WasInit(SDL_INIT_VIDEO)) {
+		SDL_Rect rect{x, y, 1, height};
+		SDL_SetTextInputRect(&rect);
+	}
+#else
+	(void)x;
+	(void)y;
+	(void)height;
+#endif
+}
+
+#if RS2_HAVE_SDL2
+void rs2_ime_event(const SDL_Event &e) {
+	if (!g_editing) return;
+	switch (e.type) {
+	case SDL_TEXTEDITING:
+		rs2_ime_backend_set_composition(e.edit.text);
+		break;
+	case SDL_TEXTINPUT:
+		rs2_ime_backend_commit(e.text.text);
+		break;
+#if SDL_VERSION_ATLEAST(2, 0, 22)
+	case SDL_TEXTEDITING_EXT:
+		rs2_ime_backend_set_composition(e.editExt.text);
+		SDL_free(e.editExt.text);
+		break;
+#endif
+	}
+}
+#endif
+
+void rs2_ime_poll() {
+#if RS2_HAVE_SDL2
+	if (!g_editing) {
+		SDL_FlushEvents(SDL_TEXTEDITING, SDL_MOUSEMOTION - 1);
+		return;
+	}
+	SDL_Event events[32];
+	int count;
+	while ((count = SDL_PeepEvents(events, 32, SDL_GETEVENT, SDL_TEXTEDITING,
+	                               SDL_MOUSEMOTION - 1)) > 0) {
+		for (int i = 0; i < count; ++i) rs2_ime_event(events[i]);
+	}
+#endif
+}
+
+std::string rs2_ime_take_commit_cp932() {
+	std::string commits;
+	commits.swap(g_commits);
+	return commits;
+}
 
 void rs2_ime_set_open(int open) { g_open = open ? 1 : 0; }
 

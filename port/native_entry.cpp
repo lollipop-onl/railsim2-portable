@@ -2,6 +2,7 @@
 #include <d3d8.h>
 
 #include "path.h"
+#include "rs2_msg.h"
 
 #include <cerrno>
 #include <cstdio>
@@ -18,12 +19,10 @@ namespace {
 
 UINT g_quit_after_presents = 0;
 
-// Posted on every Present from the Nth on, not once: Main runs several frame
-// loops back to back (each Opening call, then CGameMode::Spin), and each one
-// takes its own WM_QUIT out of the queue. A single post would end only the
-// loop that was running and leave the next one waiting for input.
+// Follow the same path as a single click on the SDL window's close button.
 void quit_after_presents(UINT presents) {
-	if (presents >= g_quit_after_presents) PostQuitMessage(0);
+	if (presents == g_quit_after_presents)
+		PostMessageA(rs2_msg_main_window(), WM_CLOSE, 0, 0);
 }
 
 bool use_data_dir(const char *dir) {

@@ -326,6 +326,32 @@ modified work but are not listed as "changed upstream files".
     CCursor.cpp     -- reserve pointer capture for camera and arrow modes,
                        restoring the menu position when released
 
+2026-12-13 -- Honor window close during startup (#8)
+
+  Modified upstream sources (pinned by rs2_null_device_start):
+    RailSim2.cpp    -- cancel plugin loading when the opening screen closes
+                       and release startup resources without saving settings
+
+2026-12-13 -- Accept SDL text input in game edit controls (#9 / #100)
+
+  Modified upstream sources (pinned by rs2_ime_edit_self_test):
+    lib/editbox.cpp, lib/editbox.h
+                    -- edit complete CP932 characters, accept committed text
+                       and render composition using the game text atlas
+
+2026-12-13 -- Keep saved layout references distinct on 64-bit hosts (#40)
+
+  Modified upstream sources (pinned by rs2_ptr_self_test and rs2_sample_jp):
+    CSaveFile.cpp   -- assign a unique 32-bit ID to each object referenced
+                       in a layout, reserving zero for null
+
+2026-12-13 -- Preserve Japanese layout names across filesystem I/O (#32 / #75)
+
+  Modified upstream sources (pinned by rs2_path_self_test and rs2_roundtrip):
+    CSaveFile.cpp  -- convert CP932 layout basenames when loading and saving
+    CFileMode.cpp  -- decode listed names for the UI and convert them back
+                      for previews, deletion and rename without overwriting
+
 Upstream is frozen, so what this fork keeps is the game's observable
 behavior, not upstream's text: game-source edits are mechanical or
 covered by a check test (see AGENTS.md). Further changes must update

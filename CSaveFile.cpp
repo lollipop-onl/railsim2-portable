@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "port/layout_path.h"
 #include "md5.h"
 #include "RailMap.h"
 #include "Network.h"
@@ -662,7 +663,7 @@ bool CSaveFile::Load(
 	FILE *df;
 	if(!auxdata){
 		char loadpath[RS2_PATH_MAX];
-		if(!rs2_path_join(loadpath, sizeof(loadpath), g_BaseDir, dirname, fname)
+		if(!rs2_layout_path(loadpath, sizeof(loadpath), g_BaseDir, dirname, fname)
 			|| !(df = fopen(loadpath, "rb"))){
 			if(warn){
 				EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)fname));
@@ -899,7 +900,7 @@ int CSaveFile::Save(
 ){
 	FILE *df;
 	char savepath[RS2_PATH_MAX];
-	if(CheckSlash(fname) || !rs2_path_join(savepath, sizeof(savepath), g_BaseDir, dirname, fname)){
+	if(!rs2_layout_path(savepath, sizeof(savepath), g_BaseDir, dirname, fname)){
 		EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)fname));
 		g_Skin->Error();
 		return 1;
@@ -915,6 +916,7 @@ int CSaveFile::Save(
 	}
 	if(upname) m_FileName = fname;
 #ifndef RS2_ROUNDTRIP
+	Rs2SaveIds save_ids;
 	m_Version = RAILSIM_VERSION;
 #endif
 
