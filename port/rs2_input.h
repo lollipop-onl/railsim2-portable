@@ -36,6 +36,8 @@ void rs2_input_backend_poll_joy(int n, long *lx, long *ly, long *lz,
                                 unsigned char buttons[RS2_INPUT_JOY_BTN]);
 void rs2_input_backend_get_cursor(int *x, int *y);
 void rs2_input_backend_set_cursor(int x, int y);
+// Enter relative camera input at the center, or restore the menu anchor.
+void rs2_input_backend_capture(bool enabled, int x, int y);
 
 // Injected device state for the stub / ctest. SDL backend can no-op these.
 void rs2_input_stub_set_key(int dik, int down);

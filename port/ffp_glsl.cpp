@@ -165,10 +165,21 @@ uniform mat4 u_tex1_xform;
 uniform vec4 u_ambient;
 uniform vec3 u_light_dir;
 uniform vec3 u_light_color;
+uniform vec3 u_light_specular;
 uniform vec4 u_material_diffuse;
 uniform vec4 u_material_ambient;
+uniform vec4 u_material_specular;
+uniform vec4 u_material_emissive;
+uniform float u_material_power;
 
 out vec4 v_color;
+#if RS2_FFP_LIGHTING && RS2_FFP_HAS_NORMAL && RS2_FFP_SPECULAR
+out vec3 v_specular;
+#endif
+#if RS2_FFP_FOGENABLE && !RS2_FFP_HAS_RHW
+uniform vec3 u_fog_range;
+out float v_fog;
+#endif
 #if RS2_FFP_HAS_TEX0
 out vec2 v_tex0;
 #endif
@@ -178,25 +189,37 @@ out vec2 v_tex1;
 
 void main() {
 #if RS2_FFP_HAS_RHW
+	// D3D8 places pixel centers at integers. The game's textured quads
+	// already subtract 0.5 from each corner.
+	vec2 pixel = a_position.xy + vec2(0.5) - u_viewport.xy;
 	vec2 ndc = vec2(
-	    (a_position.x - u_viewport.x) / u_viewport.z * 2.0 - 1.0,
-	    1.0 - (a_position.y - u_viewport.y) / u_viewport.w * 2.0);
-	gl_Position = vec4(ndc * a_rhw, a_position.z * a_rhw, a_rhw);
+	    pixel.x / u_viewport.z * 2.0 - 1.0,
+	    1.0 - pixel.y / u_viewport.w * 2.0);
+	gl_Position = vec4(ndc, a_position.z, 1.0) / a_rhw;
 #else
-	gl_Position = u_proj * u_view * u_world * vec4(a_position, 1.0);
+	vec4 eye = u_view * u_world * vec4(a_position, 1.0);
+	gl_Position = u_proj * eye;
+#if RS2_FFP_FOGENABLE
+	float span = u_fog_range.y - u_fog_range.x;
+	float fog = span > 0.0 ? (eye.z - u_fog_range.x) / span : 0.0;
+	// Vertex fog saturates before interpolation, table fog afterwards.
+	v_fog = u_fog_range.z > 0.0 ? fog : clamp(fog, 0.0, 1.0);
 #endif
+#endif
+	// D3D clip depth is [0,w], GL core uses [-w,w].
+	gl_Position.z = 2.0 * gl_Position.z - gl_Position.w;
 
 	vec4 diff = a_diffuse;
-#if RS2_FFP_DIFFUSE_SRC == 0
+#if RS2_FFP_LIGHTING && RS2_FFP_HAS_NORMAL && RS2_FFP_DIFFUSE_SRC == 0
 	diff = u_material_diffuse;
 #endif
 
 #if RS2_FFP_LIGHTING && RS2_FFP_HAS_NORMAL
-	vec3 n = mat3(u_world) * a_normal;
+	vec3 n = transpose(inverse(mat3(u_world))) * a_normal;
 #if RS2_FFP_NORMALIZE
-	n = normalize(n);
+	n = dot(n, n) > 0.0 ? normalize(n) : vec3(0.0);
 #endif
-	vec3 L = normalize(u_light_dir);
+	vec3 L = u_light_dir;
 	float ndl = max(dot(n, L), 0.0);
 	vec3 amb = u_ambient.rgb;
 #if RS2_FFP_AMBIENT_SRC == 1
@@ -204,10 +227,15 @@ void main() {
 #else
 	amb *= u_material_ambient.rgb;
 #endif
-	v_color = vec4(diff.rgb * (amb + u_light_color * ndl), diff.a);
+	vec3 lit = u_material_emissive.rgb + amb + diff.rgb * u_light_color * ndl;
+	v_color = vec4(clamp(lit, 0.0, 1.0), diff.a);
 #if RS2_FFP_SPECULAR
-	vec3 r = reflect(-L, n);
-	v_color.rgb += u_light_color * pow(max(dot(r, vec3(0.0, 0.0, 1.0)), 0.0), 16.0);
+	v_specular = vec3(0.0);
+	if (ndl > 0.0 && u_material_power > 0.0) {
+		vec3 H = normalize(mat3(u_view) * L - normalize(eye.xyz));
+		float highlight = pow(max(dot(mat3(u_view) * n, H), 0.0), u_material_power);
+		v_specular = u_material_specular.rgb * u_light_specular * highlight;
+	}
 #endif
 #else
 	v_color = diff;
@@ -215,7 +243,8 @@ void main() {
 
 #if RS2_FFP_HAS_TEX0
 #if RS2_FFP_S0_TEXTRANSFORM == 2
-	v_tex0 = (u_tex0_xform * vec4(a_tex0, 0.0, 1.0)).xy;
+	// TTMTX::GetMTX4 stores the 2D translation in the third row.
+	v_tex0 = (u_tex0_xform * vec4(a_tex0, 1.0, 0.0)).xy;
 #else
 	v_tex0 = a_tex0;
 #endif
@@ -224,7 +253,7 @@ void main() {
 #if RS2_FFP_TCI_CAMERASPACE && RS2_FFP_HAS_NORMAL
 	vec3 cn = normalize(mat3(u_view * u_world) * a_normal);
 #if RS2_FFP_S1_TEXTRANSFORM == 2
-	v_tex1 = (u_tex1_xform * vec4(cn.xy, 0.0, 1.0)).xy;
+	v_tex1 = (u_tex1_xform * vec4(cn, 1.0)).xy;
 #else
 	v_tex1 = cn.xy * 0.5 + 0.5;
 #endif
@@ -240,6 +269,12 @@ void main() {
 void emit_fs(std::string *o) {
 	*o += R"GLSL(
 in vec4 v_color;
+#if RS2_FFP_LIGHTING && RS2_FFP_HAS_NORMAL && RS2_FFP_SPECULAR
+in vec3 v_specular;
+#endif
+#if RS2_FFP_FOGENABLE && !RS2_FFP_HAS_RHW
+in float v_fog;
+#endif
 #if RS2_FFP_HAS_TEX0
 in vec2 v_tex0;
 uniform sampler2D u_tex0;
@@ -307,8 +342,11 @@ void main() {
 #endif
 #endif
 
-#if RS2_FFP_FOGENABLE
-	color.rgb = mix(color.rgb, u_fog_color.rgb, u_fog_color.a);
+#if RS2_FFP_LIGHTING && RS2_FFP_HAS_NORMAL && RS2_FFP_SPECULAR
+	color.rgb += v_specular;
+#endif
+#if RS2_FFP_FOGENABLE && !RS2_FFP_HAS_RHW
+	color.rgb = mix(color.rgb, u_fog_color.rgb, clamp(v_fog, 0.0, 1.0));
 #endif
 	o_color = color;
 }

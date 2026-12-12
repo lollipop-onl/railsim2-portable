@@ -21,6 +21,9 @@
 #include "../CConfigMode.h"
 #include "../port/rs2_cmesh_xfile.h"
 #include "../port/xfile.h"
+#if defined(RS2_PORTABLE_COMPILE_FIREWALL)
+#include "../port/d3d8_mesh.h"
+#endif
 
 //	外部グローバル
 extern CTexList g_TexList;
@@ -175,7 +178,7 @@ BOOL CMesh::Load(
 			Debug("open failed.\n");
 			return FALSE;
 		}
-		if(parsed.positions.empty()){
+		if(FAILED(rs2_d3d8_create_mesh(sv3.pDev, parsed, &m_pMesh))){
 			Debug("failed.\n");
 			return FALSE;
 		}
@@ -201,6 +204,8 @@ BOOL CMesh::Load(
 				m_pMat[i].Diffuse.b = src.diffuse.b;
 				m_pMat[i].Diffuse.a = src.diffuse.a;
 				m_pMat[i].Ambient = m_pMat[i].Diffuse;
+				m_pMat[i].Specular = MAKE_CV(src.specular.r, src.specular.g, src.specular.b, src.specular.a);
+				m_pMat[i].Emissive = MAKE_CV(src.emissive.r, src.emissive.g, src.emissive.b, src.emissive.a);
 				m_pMat[i].Power = src.power;
 				if(!src.texture.empty())
 					m_pTex[i] = g_TexList.Get(fRes, (char *)src.texture.c_str(), cTrans, nMipLv);
@@ -231,7 +236,6 @@ BOOL CMesh::Load(
 		}
 		m_center = 0.5f*(m_min+m_max);
 		m_radius = 0.5f*V3Len(&(m_max-m_min));
-		m_pMesh = NULL;
 		Debug("ok.\n");
 		return TRUE;
 #else
@@ -778,7 +782,7 @@ CMesh *CMeshList::Get(BOOL fRes, LPCSTR strName, D3DCOLOR cTrans, int nMipLv){
 	//	ファイルならフルパスに変換
 	char full[_MAX_PATH];
 	if(!fRes){
-		_fullpath(full, strName, _MAX_PATH);
+		if(!_fullpath(full, strName, _MAX_PATH)) return NULL;
 		strName = full;
 		extern void MoveToFile(char *);
 		MoveToFile(full);
@@ -801,6 +805,7 @@ CMesh *CMeshList::Get(BOOL fRes, LPCSTR strName, D3DCOLOR cTrans, int nMipLv){
 
 	if(!p->m_Mesh.Load(fRes, (char *)strName, cTrans, nMipLv)){
 		Debug("failed.\n");
+		delete p;
 		return NULL;
 	}
 	Debug("ok.\n");
@@ -811,6 +816,7 @@ CMesh *CMeshList::Get(BOOL fRes, LPCSTR strName, D3DCOLOR cTrans, int nMipLv){
 	p->pNext = q;
 	p->strName = strName;
 	p->nRef = 1;
+	p->cTrans = cTrans;
 	p->nMipLv = nMipLv;
 
 	return &p->m_Mesh;

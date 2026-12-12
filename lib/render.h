@@ -198,8 +198,8 @@ inline void devSetFog(BOOL flag, DWORD c, float start, float end){
 	if(flag){
 		devSetState(D3DRS_FOGCOLOR,	c);
 		devSetState(D3DRS_FOGVERTEXMODE, D3DFOG_LINEAR);
-		devSetState(D3DRS_FOGSTART,	*(DWORD *)(&start));
-		devSetState(D3DRS_FOGEND,		*(DWORD *)(&end));
+		devSetState(D3DRS_FOGSTART,	F2DW(start));
+		devSetState(D3DRS_FOGEND,		F2DW(end));
 	}
 }
 
@@ -217,7 +217,7 @@ inline void devSetPixelFog(BOOL flag, DWORD c, float start, float end){
 	if(flag){
 		devSetState(D3DRS_FOGCOLOR,	c);
 		devSetState(D3DRS_FOGTABLEMODE, D3DFOG_LINEAR);
-		devSetState(D3DRS_FOGSTART,	*(DWORD *)(&start));
-		devSetState(D3DRS_FOGEND,	*(DWORD *)(&end));
+		devSetState(D3DRS_FOGSTART,	F2DW(start));
+		devSetState(D3DRS_FOGEND,	F2DW(end));
 	}
 }

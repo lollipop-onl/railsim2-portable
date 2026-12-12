@@ -18,7 +18,7 @@
     },
     {
       "name": "check",
-      "displayName": "Native compile + link skeleton (AppleClang)",
+      "displayName": "Headless game and compatibility tests (Clang)",
       "inherits": "check-base",
       "cacheVariables": {
         "CMAKE_C_COMPILER": "clang",
@@ -36,10 +36,11 @@
     },
     {
       "name": "runtime",
-      "displayName": "Optional SDL2 / OpenGL / OpenAL (runtime workflow)",
+      "displayName": "Native game with SDL2, OpenGL, PNG, FreeType and OpenAL",
       "inherits": "check",
       "cacheVariables": {
-        "RS2_RUNTIME": "ON"
+        "RS2_RUNTIME": "ON",
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
     }
   ],

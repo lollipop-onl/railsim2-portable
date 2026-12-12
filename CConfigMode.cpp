@@ -499,19 +499,21 @@ float CConfigMode::GetStereoInterval(){
  *	ハードウェア互換性のチェック
  */
 void CConfigMode::CheckHardware(){
-	int i;
 	if(!g_StencilEnabled && GetShadow()){
 		EnqueueCommonDialog(new CSimpleDialog(
 			lang(StencilBufferProblem), lang(CompatibilityProblem)));
 		m_Shadow.SetCheck(0);
 	}
+#if !defined(RS2_PORTABLE_COMPILE_FIREWALL)
+	// Missing DirectSound is expected with OpenAL and with silent playback.
 	if(!svs.pDS && (GetInterfaceSound() || GetRailSound()
 		|| GetTrainSound() || GetStructSound() || GetSurfaceSound())){
 		EnqueueCommonDialog(new CSimpleDialog(
 			lang(DirectSoundProblem), lang(CompatibilityProblem)));
 		m_InterfaceSound.SetCheck(0);
-		for(i = 0; i<4; i++) m_PluginSound[i].SetCheck(0);
+		for(int i = 0; i<4; i++) m_PluginSound[i].SetCheck(0);
 	}
+#endif
 }
 
 /*

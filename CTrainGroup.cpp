@@ -15,6 +15,9 @@
 #include "CTrainGroupTemplate.h"
 #include "CSimulationMode.h"
 
+#include <cstdint>
+#include <cstring>
+
 //	ä÷êîêÈåæ
 void PushUndoStack();
 void EnqueueMergeTrainControl(void *, void *, int, int);
@@ -1251,13 +1254,14 @@ char *CTrainGroup::Read(
 		m_EffectTargetSpeed = m_TargetSpeed;
 		if(!(str = AsgnFloat(eee = str, "CurrentSpeed", &m_CurrentSpeed))) throw CSynErr(eee);
 		if(!(str = AsgnFloat(eee = str, "StopTarget", &m_StopTarget))) throw CSynErr(eee);
-#ifdef RS2_ROUNDTRIP
-		if(!(str = rs2_asgn_pointer32_pair(eee = str, "DepartureTime", &m_DepartureTime)))
-			throw CSynErr(eee);
-#else
-		if(!(str = AsgnPointer(eee = str, "DepartureTime",
-			(void **)&m_DepartureTime, 2, false))) throw CSynErr(eee);
-#endif
+		// Win32 stored the double as two hex words, low word first.
+		void *words[2];
+		if(!(str = AsgnPointer(eee = str, "DepartureTime", words, 2, false))) throw CSynErr(eee);
+		const uint32_t low = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(words[0]));
+		const uint32_t high = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(words[1]));
+		const uint64_t bits = low | (static_cast<uint64_t>(high) << 32);
+		static_assert(sizeof(bits) == sizeof(m_DepartureTime));
+		std::memcpy(&m_DepartureTime, &bits, sizeof(bits));
 		if(!(str = AsgnInteger(eee = str, "DoorWait", &m_DoorWait))) throw CSynErr(eee);
 		if(!(str = AsgnYesNo(eee = str, "OpenDoor", m_OpenDoor, 2, false))) throw CSynErr(eee);
 		if(!(str = AsgnYesNo(eee = str, "Reverse", &m_Reverse))) throw CSynErr(eee);
@@ -1325,15 +1329,10 @@ void CTrainGroup::Save(
 		fprintf(df, "\t\tTargetSpeed = " RS2_FLOAT_SAVE_FMT ";\n", RS2_F(m_TargetSpeed));
 		fprintf(df, "\t\tCurrentSpeed = " RS2_FLOAT_SAVE_FMT ";\n", RS2_F(m_CurrentSpeed));
 		fprintf(df, "\t\tStopTarget = " RS2_FLOAT_SAVE_FMT ";\n", RS2_F(m_StopTarget));
-#ifdef RS2_ROUNDTRIP
-		{
-			const uint32_t *dep = reinterpret_cast<const uint32_t *>(&m_DepartureTime);
-			fprintf(df, "\t\tDepartureTime = %08X, %08X;\n", dep[0], dep[1]);
-		}
-#else
-		fprintf(df, "\t\tDepartureTime = %08x, %08x;\n",
-			*(PDWORD)&m_DepartureTime, *((PDWORD)&m_DepartureTime+1));
-#endif
+		uint64_t bits;
+		std::memcpy(&bits, &m_DepartureTime, sizeof(bits));
+		fprintf(df, "\t\tDepartureTime = " RS2_PTR_FMT ", " RS2_PTR_FMT ";\n",
+			static_cast<unsigned>(bits & 0xffffffffu), static_cast<unsigned>(bits >> 32));
 		fprintf(df, "\t\tDoorWait = %d;\n", m_DoorWait);
 		fprintf(df, "\t\tOpenDoor = %s, %s;\n", YESNO[m_OpenDoor[0]], YESNO[m_OpenDoor[1]]);
 		fprintf(df, "\t\tReverse = %s;\n", YESNO[m_Reverse]);

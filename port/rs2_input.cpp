@@ -14,6 +14,7 @@ unsigned char g_btn[RS2_INPUT_BTN_COUNT];
 long g_wheel_delta;
 int g_cur_x;
 int g_cur_y;
+bool g_captured;
 #endif
 
 struct JoySample {
@@ -34,6 +35,7 @@ void rs2_input_backend_reset() {
 	g_wheel_delta = 0;
 	g_cur_x = 0;
 	g_cur_y = 0;
+	g_captured = false;
 #endif
 	std::memset(g_joy, 0, sizeof(g_joy));
 }
@@ -77,6 +79,12 @@ void rs2_input_backend_get_cursor(int *x, int *y) {
 void rs2_input_backend_set_cursor(int x, int y) {
 	g_cur_x = x;
 	g_cur_y = y;
+}
+
+void rs2_input_backend_capture(bool enabled, int x, int y) {
+	if (enabled == g_captured) return;
+	g_captured = enabled;
+	rs2_input_backend_set_cursor(x, y);
 }
 #endif
 

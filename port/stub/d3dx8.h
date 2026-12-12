@@ -293,18 +293,18 @@ typedef ID3DXMesh* LPD3DXMESH;
 typedef ID3DXSprite* LPD3DXSPRITE;
 
 struct ID3DXMesh : IUnknown {
-  HRESULT DrawSubset(DWORD) { return S_OK; }
-  HRESULT LockVertexBuffer(DWORD, BYTE**) { return S_OK; }
-  HRESULT UnlockVertexBuffer() { return S_OK; }
-  HRESULT LockIndexBuffer(DWORD, BYTE**) { return S_OK; }
-  HRESULT UnlockIndexBuffer() { return S_OK; }
-  HRESULT LockAttributeBuffer(DWORD, DWORD**) { return S_OK; }
-  HRESULT UnlockAttributeBuffer() { return S_OK; }
-  HRESULT GetVertexBuffer(LPDIRECT3DVERTEXBUFFER8*) { return S_OK; }
-  HRESULT GetIndexBuffer(LPDIRECT3DINDEXBUFFER8*) { return S_OK; }
-  DWORD GetNumFaces() { return 0; }
-  DWORD GetNumVertices() { return 0; }
-  DWORD GetFVF() { return 0; }
+  virtual HRESULT DrawSubset(DWORD) = 0;
+  virtual HRESULT LockVertexBuffer(DWORD, BYTE**) = 0;
+  virtual HRESULT UnlockVertexBuffer() = 0;
+  virtual HRESULT LockIndexBuffer(DWORD, BYTE**) = 0;
+  virtual HRESULT UnlockIndexBuffer() = 0;
+  virtual HRESULT LockAttributeBuffer(DWORD, DWORD**) = 0;
+  virtual HRESULT UnlockAttributeBuffer() = 0;
+  virtual HRESULT GetVertexBuffer(LPDIRECT3DVERTEXBUFFER8*) = 0;
+  virtual HRESULT GetIndexBuffer(LPDIRECT3DINDEXBUFFER8*) = 0;
+  virtual DWORD GetNumFaces() = 0;
+  virtual DWORD GetNumVertices() = 0;
+  virtual DWORD GetFVF() = 0;
   HRESULT Optimize(DWORD, const DWORD*, DWORD*, DWORD*, ID3DXBuffer**, ID3DXMesh**) { return E_NOTIMPL; }
 };
 
@@ -317,14 +317,15 @@ struct ID3DXSprite : IUnknown {
   HRESULT End() { return S_OK; }
 };
 
-inline HRESULT D3DXCreateTextureFromFileExA(IDirect3DDevice8*, LPCSTR, UINT, UINT, UINT, DWORD, D3DFORMAT, DWORD, DWORD,
-                                            DWORD, D3DCOLOR, void*, void*, IDirect3DTexture8**) {
-  return E_NOTIMPL;
+HRESULT rs2_load_texture(IDirect3DDevice8*, LPCSTR, D3DCOLOR, bool, IDirect3DTexture8**, UINT levels = 1);
+inline HRESULT D3DXCreateTextureFromFileExA(IDirect3DDevice8* dev, LPCSTR file, UINT, UINT, UINT levels, DWORD, D3DFORMAT,
+                                            DWORD, DWORD, DWORD, D3DCOLOR key, void*, void*, IDirect3DTexture8** out) {
+  return rs2_load_texture(dev, file, key, false, out, levels == D3DX_DEFAULT ? 0 : levels);
 }
-inline HRESULT D3DXCreateTextureFromResourceExA(IDirect3DDevice8*, HINSTANCE, LPCSTR, UINT, UINT, UINT, DWORD,
-                                              D3DFORMAT, DWORD, DWORD, DWORD, D3DCOLOR, void*, void*,
-                                              IDirect3DTexture8**) {
-  return E_NOTIMPL;
+inline HRESULT D3DXCreateTextureFromResourceExA(IDirect3DDevice8* dev, HINSTANCE, LPCSTR id, UINT, UINT, UINT levels, DWORD,
+                                               D3DFORMAT, DWORD, DWORD, DWORD, D3DCOLOR key, void*, void*,
+                                               IDirect3DTexture8** out) {
+  return rs2_load_texture(dev, id, key, true, out, levels == D3DX_DEFAULT ? 0 : levels);
 }
 
 struct ID3DXFont;

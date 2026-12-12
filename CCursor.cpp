@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "CCursor.h"
+#include "port/rs2_input.h"
 #include "CSkinPlugin.h"
 
 //	ì‡ïîíËêî
@@ -115,18 +116,21 @@ void CCursor::Render(){
 void CCursor::ScanInput(
 	bool forcelock	//	ã≠êßÉçÉbÉN
 ){
+	const bool capture = m_State || forcelock;
+	const int cx = g_DispWidth/2, cy = g_DispHeight/2;
+	rs2_input_backend_capture(capture, capture ? cx : m_Pos.x, capture ? cy : m_Pos.y);
 	ScanInputDevice();
-	g_Cursor.FixCursor();
-
-	int cx = g_DispWidth/2, cy = g_DispHeight/2;
-	m_Delta = GetCursorXY();
-	m_Delta.x -= cx;
-	m_Delta.y -= cy;
-	if(!m_State && !forcelock){
-		m_Pos.x += m_Delta.x;
-		m_Pos.y += m_Delta.y;
-		ValueArea((int *)&m_Pos.x, 0, g_DispWidth-1);
-		ValueArea((int *)&m_Pos.y, 0, g_DispHeight-1);
+	POINT pos = GetCursorXY();
+	if(capture){
+		m_Delta.x = pos.x-cx;
+		m_Delta.y = pos.y-cy;
+		FixCursor();
+	}else{
+		pos.x = std::clamp<LONG>(pos.x, 0, g_DispWidth-1);
+		pos.y = std::clamp<LONG>(pos.y, 0, g_DispHeight-1);
+		m_Delta.x = pos.x-m_Pos.x;
+		m_Delta.y = pos.y-m_Pos.y;
+		m_Pos = pos;
 	}
 }
 
@@ -151,12 +155,13 @@ bool CCursor::CheckDrag(){
 void CCursor::Lock(){
 	m_State = 1;
 	m_Delta.x = m_Delta.y = 0;
-	SetCursor(g_DispWidth/2, g_DispHeight/2);
+	rs2_input_backend_capture(true, g_DispWidth/2, g_DispHeight/2);
 }
 
 /*
  *	âï˙
  */
 void CCursor::Release(){
+	if(m_State) rs2_input_backend_capture(false, m_Pos.x, m_Pos.y);
 	m_State = 0;
 }

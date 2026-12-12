@@ -60,6 +60,22 @@ struct Rs2FfpMaterial {
 	float power;
 };
 
+struct Rs2FfpDirectional {
+	bool enabled = false;
+	// World-space vector towards the light source, opposite D3DLIGHT8::Direction.
+	float to_light[3] = {0, 0, -1};
+	float diffuse[3] = {1, 1, 1};
+	float specular[3] = {};
+	float ambient[3] = {};
+};
+
+struct Rs2FfpFog {
+	float start, end;
+	bool per_pixel;
+};
+
+Rs2FfpFog rs2_ffp_linear_fog(const Rs2FfpRs &rs);
+
 struct Rs2FfpSnapshot {
 	Rs2FfpRs rs;
 	Rs2FfpTexStage stage[2];
@@ -71,6 +87,7 @@ struct Rs2FfpSnapshot {
 	float tex1[16];
 	D3DVIEWPORT8 viewport;
 	Rs2FfpMaterial material;
+	Rs2FfpDirectional light;
 };
 
 // Restore InitRenderState defaults (lib/graphic.cpp).

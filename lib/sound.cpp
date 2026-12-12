@@ -4,6 +4,9 @@
 #include "debug.h"
 #include "window.h"
 #include "sound.h"
+#include "../port/rs2_audio.h"
+#include <cstdlib>
+#include <cstring>
 
 /*
  *	DirectSoundの初期化
@@ -17,6 +20,14 @@ BOOL InitDirectSound(){
 //		DirectSoundCreate8(NULL, &svs.pDS, NULL));
 	if(FAILED(DirectSoundCreate8(NULL, &svs.pDS, NULL))){
 		svs.pDS = NULL;
+		const char *headless = std::getenv("RS2_NULL_DEVICE");
+		if(!headless || std::strcmp(headless, "1") != 0) rs2_audio_open();
+		svs.f3D = !CheckArguments("/3ds");
+		svs.initVolume = DSBVOLUME_MAX;
+		SetMasterVolume();
+		SetListenerSens(1.0f);
+		SetListenerPos(VEC3(0, 0, 0));
+		SetListenerDir(VEC3(0, 0, 1), VEC3(0, 1, 0));
 		return TRUE;
 	}
 
@@ -32,6 +43,7 @@ BOOL InitDirectSound(){
  *	DirectSoundの解放
  */
 void FreeDirectSound(){
+	rs2_audio_close();
 	if(!svs.pDS || !svs.pPB) return;
 	DebugHL();
 	Debug("FreeDirectSound\n");
@@ -124,6 +136,7 @@ void PrimaryBufferVerify(){
  *	※DirectMusicと連動する。
  */
 void SetMasterVolume(LONG dB){
+	rs2_audio_set_master_volume(dB);
 	if(!svs.pPB) return;
 	svs.pPB->SetVolume(dB);
 }
@@ -132,7 +145,9 @@ void SetMasterVolume(LONG dB){
  *	リスナーの感度を設定
  */
 void SetListenerSens(float f){
-	if(svs.f3D)
+	if(!svs.f3D) return;
+	rs2_audio_set_listener_sens(f);
+	if(svs.pListener)
 		svs.pListener->SetDistanceFactor(f, DS3D_IMMEDIATE);
 }
 
@@ -140,7 +155,9 @@ void SetListenerSens(float f){
  *	リスナーの位置を設定
  */
 void SetListenerPos(VEC3 v){
-	if(svs.f3D)
+	if(!svs.f3D) return;
+	rs2_audio_set_listener_pos(v.x, v.y, v.z);
+	if(svs.pListener)
 		svs.pListener->SetPosition(v.x, v.y, v.z, DS3D_IMMEDIATE);
 }
 
@@ -151,6 +168,8 @@ void SetListenerPos(VEC3 v){
  *	u		: Y軸
  */
 void SetListenerDir(VEC3 d, VEC3 u){
-	if(svs.f3D)
+	if(!svs.f3D) return;
+	rs2_audio_set_listener_dir(d.x, d.y, d.z, u.x, u.y, u.z);
+	if(svs.pListener)
 		svs.pListener->SetOrientation(d.x, d.y, d.z, u.x, u.y, u.z, DS3D_IMMEDIATE);
 }

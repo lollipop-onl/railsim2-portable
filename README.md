@@ -14,36 +14,66 @@ RailSim II was created by **Intaanetto Teiryuujo** (インターネット停留�
 
 This fork exists to run that work on additional platforms. It is not an official release from the original author.
 
-## Platforms
+## Run the native game
 
-| Platform | Status |
-|----------|--------|
-| Windows (original DirectX 8) | Upstream / reference |
-| macOS | M1: compile allowlist + linked stub binary (`check` preset) |
-| Linux | M1: same CI gate as macOS |
-| Web (WebAssembly) | Later (optional milestone) |
+Use a desktop session with OpenGL 3.3 or newer. The runtime loads the bundled
+Japanese or English edition, including its sample layout, plugins and sounds.
 
-Native linking, runtime bring-up, and a playable binary are **not** M0 goals. M1 links a stub `railsim2` executable; it does not start the game.
-
-## Status
-
-M1 (Surface): `./scripts/check.sh` still green. `cmake --build --preset check` links every game TU into `railsim2`, whose POSIX `main` (`port/native_entry.cpp`) enters the game's `WinMain`. Allowlist progress is `port/native_sources.txt` (see `scripts/progress.sh`). Gameplay is later milestones.
-
-## Quick start
-
-```bash
-mise install              # cmake, ninja, ccache from .mise.toml
-./scripts/check.sh        # encoding -> cmake -> build -> ctest -> progress JSON
-```
-
-Homebrew fallback on macOS:
+On macOS, install the Xcode command line tools and Homebrew, then run
 
 ```bash
 brew bundle --file Brewfile
-./scripts/check.sh
+./scripts/play.sh
 ```
 
-Details: [docs/porting/dev-env.md](docs/porting/dev-env.md).
+On Ubuntu 24.04 with a recent CMake, install the compiler and libraries and run
+
+```bash
+sudo apt-get install clang cmake ninja-build libsdl2-dev libgl-dev libpng-dev libfreetype-dev libopenal-dev fonts-noto-cjk
+./scripts/play.sh
+```
+
+Use `./scripts/play.sh en` for English. The launcher builds the native binary,
+then copies the selected edition once. Changes to layouts, settings and plugins
+stay in the per-user directory across builds.
+
+| System | Default data directory |
+|---|---|
+| macOS | `~/Library/Application Support/railsim2-portable/<jp or en>/RailSim2` |
+| Linux | `$XDG_DATA_HOME/railsim2-portable/<jp or en>/RailSim2` or `~/.local/share/railsim2-portable/<jp or en>/RailSim2` |
+
+Set `RS2_DATA_DIR` to an existing writable RailSim2 data directory to use your
+own content. The game saves settings there on exit. Use `RS2_FONT_PATH` to
+select a TrueType or OpenType font with Japanese glyphs. Sound is optional.
+
+## What works
+
+The macOS and Linux runtime uses SDL2 for the window and input, OpenGL for
+the Direct3D 8 drawing calls, FreeType for the interface and OpenAL for WAV
+effects. The sample test starts the real game, checks the movement of all
+five train groups, renames one, saves a new layout, and opens it in a fresh
+process. A separate test preserves the original sample byte for byte.
+
+The native port is experimental. DirectPlay multiplayer, movie capture and
+DirectMusic playback remain unavailable. Rendering and third-party plugin
+compatibility can still differ from the Windows version. The original Windows
+build remains the reference. There is no WebAssembly build.
+
+## Verify
+
+```bash
+mise install              # cmake, ninja, ccache from .mise.toml
+./scripts/check.sh        # headless tests, no window or sound libraries needed
+cmake --preset runtime
+cmake --build --preset runtime
+ctest --preset runtime
+cmake --build --preset runtime --target sample_gl  # requires a display
+```
+
+The last command writes the station and train views to
+`build/runtime/sample_gl/{sample,train}.png`. The sample tests work on
+disposable copies of the distribution. See [the development guide](docs/porting/dev-env.md)
+for platform dependencies and diagnostics.
 
 ## Upstream remote
 

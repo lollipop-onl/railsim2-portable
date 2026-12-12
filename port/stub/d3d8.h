@@ -156,6 +156,7 @@ typedef DWORD D3DTEXTURETRANSFORMFLAGS;
 #define D3DTSS_TEXCOORDINDEX 11
 #define D3DTSS_TCI_PASSTHRU 0x00000000
 #define D3DTSS_TCI_CAMERASPACENORMAL 0x00010000
+#define D3DTEXF_NONE 0
 #define D3DTEXF_POINT 1
 #define D3DTEXF_LINEAR 2
 
@@ -349,6 +350,9 @@ HRESULT rs2_ffp_set_texture_stage_state(DWORD stage, D3DTEXTURESTAGESTATETYPE ty
 HRESULT rs2_ffp_set_transform(D3DTRANSFORMSTATETYPE type, const void* matrix);
 HRESULT rs2_ffp_set_viewport(const D3DVIEWPORT8* viewport);
 HRESULT rs2_ffp_set_material(const void* material);
+struct D3DLIGHT8;
+HRESULT rs2_ffp_set_light(DWORD index, const D3DLIGHT8* light);
+HRESULT rs2_ffp_light_enable(DWORD index, BOOL enabled);
 
 // CPU UP ring + program intern (#74 / #92). Bodies in port/ffp_fvf.cpp.
 HRESULT rs2_ffp_draw_primitive_up(DWORD prim_type, UINT prim_count, const void *data,
@@ -360,7 +364,7 @@ void rs2_ffp_gl_try_after_up();
 void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z);
 void rs2_ffp_window_try_present();
 
-// Called after every Present on a device CreateDevice returned, with the
+// Called before swapping the back buffer on every Present on a device CreateDevice returned, with the
 // number of Presents that device has made (#214). Port-only; null clears it.
 typedef void (*Rs2PresentHook)(UINT presents);
 void rs2_d3d8_set_present_hook(Rs2PresentHook hook);
@@ -369,7 +373,39 @@ void rs2_d3d8_set_present_hook(Rs2PresentHook hook);
 HRESULT rs2_d3d8_create_device(D3DPRESENT_PARAMETERS* params, IDirect3DDevice8** dev);
 void rs2_d3d8_fill_caps(D3DCAPS8* caps);
 
+// The CPU buffer in ffp_fvf.cpp owns the bytes, including while bound to stream 0.
+struct IDirect3DVertexBuffer8 : IUnknown {
+  virtual HRESULT Lock(UINT offset, UINT size, BYTE** data, DWORD flags) = 0;
+  virtual HRESULT Unlock() = 0;
+  virtual UINT rs2_stride() const = 0;
+  virtual HRESULT rs2_record(D3DPRIMITIVETYPE type, UINT start, UINT count) = 0;
+};
+
+struct IDirect3DBaseTexture8 : IUnknown {};
+struct IDirect3DTexture8 : IDirect3DBaseTexture8 {
+  virtual UINT GetLevelCount() = 0;
+  virtual HRESULT GetLevelDesc(UINT, D3DSURFACE_DESC*) = 0;
+  HRESULT GetSurfaceLevel(UINT, IDirect3DSurface8**) { return E_NOTIMPL; }
+  virtual HRESULT LockRect(UINT, D3DLOCKED_RECT*, const RECT*, DWORD) = 0;
+  virtual HRESULT UnlockRect(UINT) = 0;
+  virtual UINT rs2_width() const = 0;
+  virtual UINT rs2_height() const = 0;
+  virtual unsigned rs2_version() const = 0;
+  virtual const unsigned char* rs2_rgba() = 0;
+};
+
 struct IDirect3DDevice8 : IUnknown {
+  struct TextureStage {
+    IDirect3DTexture8* texture = nullptr;
+    ~TextureStage() { if (texture) texture->Release(); }
+  } rs2_stages[2];
+  struct VertexStream {
+    IDirect3DVertexBuffer8* buffer = nullptr;
+    VertexStream() = default;
+    VertexStream(const VertexStream&) = delete;
+    VertexStream& operator=(const VertexStream&) = delete;
+    ~VertexStream() { if (buffer) buffer->Release(); }
+  } rs2_stream;
   UINT rs2_clears = 0;
   UINT rs2_presents = 0;
   Rs2PresentHook rs2_present_hook = nullptr;
@@ -388,33 +424,51 @@ struct IDirect3DDevice8 : IUnknown {
     return rs2_ffp_set_transform(type, matrix);
   }
   HRESULT SetMaterial(const void* material) { return rs2_ffp_set_material(material); }
-  HRESULT SetLight(DWORD, const void*) { return S_OK; }
-  HRESULT LightEnable(DWORD, BOOL) { return S_OK; }
+  HRESULT SetLight(DWORD index, const D3DLIGHT8* light) {
+    return rs2_ffp_set_light(index, light);
+  }
+  HRESULT LightEnable(DWORD index, BOOL enabled) {
+    return rs2_ffp_light_enable(index, enabled);
+  }
   HRESULT Clear(DWORD, const void *, DWORD flags, D3DCOLOR color, float z, DWORD) {
     ++rs2_clears;
     rs2_ffp_gl_try_clear(flags, color, z);
     return S_OK;
   }
-  HRESULT SetTexture(DWORD, IDirect3DTexture8*) { return S_OK; }
-  HRESULT GetTexture(DWORD, IDirect3DBaseTexture8**) { return S_OK; }
-  HRESULT DrawPrimitive(D3DPRIMITIVETYPE, UINT, UINT) { return S_OK; }
+  HRESULT SetTexture(DWORD, IDirect3DTexture8*);
+  HRESULT GetTexture(DWORD, IDirect3DBaseTexture8**);
+  HRESULT DrawPrimitive(D3DPRIMITIVETYPE type, UINT start, UINT count) {
+    if (!rs2_stream.buffer) return D3DERR_INVALIDCALL;
+    const HRESULT hr = rs2_stream.buffer->rs2_record(type, start, count);
+    if (hr == S_OK) rs2_ffp_gl_try_after_up();
+    return hr;
+  }
   // CPU record, then try apply_uniforms + gl_draw. GL false is ignored.
   HRESULT DrawPrimitiveUP(D3DPRIMITIVETYPE type, UINT count, const void *data,
                           UINT stride) {
     const HRESULT hr = rs2_ffp_draw_primitive_up(type, count, data, stride);
-    if (hr == S_OK) rs2_ffp_gl_try_after_up();
+    if (hr == S_OK) {
+      SetStreamSource(0, nullptr, 0);
+      rs2_ffp_gl_try_after_up();
+    }
     return hr;
   }
   HRESULT DrawIndexedPrimitive(D3DPRIMITIVETYPE, UINT, UINT, UINT, UINT, const void*) { return S_OK; }
-  HRESULT SetStreamSource(UINT, IDirect3DVertexBuffer8*, UINT) { return S_OK; }
+  HRESULT SetStreamSource(UINT stream, IDirect3DVertexBuffer8* vb, UINT stride) {
+    if (stream != 0 || (vb && stride != vb->rs2_stride())) return D3DERR_INVALIDCALL;
+    if (vb) vb->AddRef();
+    if (rs2_stream.buffer) rs2_stream.buffer->Release();
+    rs2_stream.buffer = vb;
+    return S_OK;
+  }
   HRESULT SetVertexShader(DWORD fvf) { return rs2_ffp_set_fvf(fvf); }
   HRESULT BeginScene() { return S_OK; }
   HRESULT EndScene() { return S_OK; }
   // Swap last rs2_ffp_window_create handle if any. Never auto-creates a window.
   HRESULT Present(const RECT *, const RECT *, HWND, void *) {
     ++rs2_presents;
-    rs2_ffp_window_try_present();
     if (rs2_present_hook) rs2_present_hook(rs2_presents);
+    rs2_ffp_window_try_present();
     return S_OK;
   }
   HRESULT GetViewport(D3DVIEWPORT8* viewport) {
@@ -427,7 +481,7 @@ struct IDirect3DDevice8 : IUnknown {
     if (hr == S_OK) rs2_viewport = *viewport;
     return hr;
   }
-  HRESULT CreateTexture(UINT, UINT, UINT, DWORD, D3DFORMAT, DWORD, IDirect3DTexture8**) { return S_OK; }
+  HRESULT CreateTexture(UINT, UINT, UINT, DWORD, D3DFORMAT, DWORD, IDirect3DTexture8**);
   HRESULT CopyRects(IDirect3DSurface8*, const RECT*, UINT, IDirect3DSurface8*, const POINT*) { return S_OK; }
   HRESULT GetDeviceCaps(D3DCAPS8* caps) {
     if (!caps) return D3DERR_INVALIDCALL;
@@ -438,21 +492,13 @@ struct IDirect3DDevice8 : IUnknown {
   HRESULT SetRenderTarget(IDirect3DSurface8*, IDirect3DSurface8*) { return S_OK; }
   HRESULT GetRenderTarget(IDirect3DSurface8**) { return S_OK; }
   HRESULT GetDepthStencilSurface(IDirect3DSurface8**) { return S_OK; }
-  // CPU VB: port/ffp_fvf.h (rs2_ffp_vb_*). Closed FVF only; not wired here yet.
-  HRESULT CreateVertexBuffer(UINT, DWORD, DWORD, DWORD, IDirect3DVertexBuffer8**) { return S_OK; }
+  HRESULT CreateVertexBuffer(UINT length, DWORD usage, DWORD fvf, DWORD pool,
+                             IDirect3DVertexBuffer8** out);
   HRESULT CreateImageSurface(UINT, UINT, D3DFORMAT, IDirect3DSurface8**) { return S_OK; }
   HRESULT CreateDepthStencilSurface(UINT, UINT, D3DFORMAT, DWORD, IDirect3DSurface8**) { return S_OK; }
   HRESULT TestCooperativeLevel() { return S_OK; }
   HRESULT SetClipStatus(const void*) { return S_OK; }
   DWORD GetAvailableTextureMem() { return 64u * 1024u * 1024u; }
-};
-
-struct IDirect3DBaseTexture8 : IUnknown {};
-struct IDirect3DTexture8 : IDirect3DBaseTexture8 {
-  HRESULT GetLevelDesc(UINT, D3DSURFACE_DESC*) { return S_OK; }
-  HRESULT GetSurfaceLevel(UINT, IDirect3DSurface8**) { return S_OK; }
-  HRESULT LockRect(UINT, void*, void*, DWORD) { return S_OK; }
-  HRESULT UnlockRect(UINT) { return S_OK; }
 };
 
 struct IDirect3DSurface8 : IUnknown {
@@ -461,15 +507,10 @@ struct IDirect3DSurface8 : IUnknown {
   HRESULT UnlockRect() { return S_OK; }
 };
 
-struct IDirect3DVertexBuffer8 : IUnknown {
-  HRESULT Lock(UINT, UINT, BYTE**, DWORD) { return S_OK; }
-  HRESULT Unlock() { return S_OK; }
-};
-
 struct IDirect3DIndexBuffer8 : IUnknown {
-  HRESULT Lock(UINT, UINT, BYTE**, DWORD) { return S_OK; }
-  HRESULT Unlock() { return S_OK; }
-  HRESULT GetDesc(D3DINDEXBUFFER_DESC*) { return S_OK; }
+  virtual HRESULT Lock(UINT, UINT, BYTE**, DWORD) = 0;
+  virtual HRESULT Unlock() = 0;
+  virtual HRESULT GetDesc(D3DINDEXBUFFER_DESC*) = 0;
 };
 
 struct IDirect3D8 : IUnknown {

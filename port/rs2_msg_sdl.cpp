@@ -24,6 +24,8 @@ void post_window_event(HWND hwnd, const SDL_WindowEvent &ev) {
 		PostMessageA(hwnd, WM_ACTIVATEAPP, TRUE, 0);
 		break;
 	case SDL_WINDOWEVENT_FOCUS_LOST:
+		SDL_FlushEvents(SDL_KEYDOWN, SDL_MOUSEWHEEL);
+		SDL_GetRelativeMouseState(nullptr, nullptr);
 		PostMessageA(hwnd, WM_ACTIVATEAPP, FALSE, 0);
 		break;
 	case SDL_WINDOWEVENT_SIZE_CHANGED:
@@ -66,15 +68,14 @@ void rs2_msg_backend_pump() {
 	// would be lost, while left in SDL's queue it becomes WM_CLOSE once
 	// CreateWindowEx has run.
 	if (!hwnd) return;
-	// SDL_QUIT rather than SDL_WINDOWEVENT_CLOSE: SDL raises it for the
-	// last window's close button and for Cmd-Q / SIGINT alike, which is
-	// every way Windows would have sent the game WM_CLOSE.
-	drain(SDL_QUIT, [hwnd](const SDL_Event &) {
-		PostMessageA(hwnd, WM_CLOSE, 0, 0);
+	// Some drivers also post SDL_QUIT for the last window's close button.
+	bool close = false;
+	drain(SDL_QUIT, [&](const SDL_Event &) { close = true; });
+	drain(SDL_WINDOWEVENT, [&](const SDL_Event &ev) {
+		if (ev.window.event == SDL_WINDOWEVENT_CLOSE) close = true;
+		else post_window_event(hwnd, ev.window);
 	});
-	drain(SDL_WINDOWEVENT, [hwnd](const SDL_Event &ev) {
-		post_window_event(hwnd, ev.window);
-	});
+	if (close) PostMessageA(hwnd, WM_CLOSE, 0, 0);
 }
 
 // Not SDL_WaitEvent: it returns at once while any event is queued, so an

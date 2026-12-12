@@ -4,6 +4,7 @@
 #include "rs2_input.h"
 #include "rs2_msg.h"
 
+#include <dinput.h>
 #include <SDL.h>
 
 #include <cstdio>
@@ -39,7 +40,9 @@ int push_unread_input_events(int count) {
 		case 4: ev.type = SDL_MOUSEBUTTONDOWN; break;
 		default: ev.type = SDL_MOUSEBUTTONUP; break;
 		}
-		if (SDL_PushEvent(&ev) < 0) return i;
+		// Queue SDL2 events directly. sdl2-compat forwards SDL_PushEvent
+		// through the SDL3 text event ABI, which expects a pointer.
+		if (SDL_PeepEvents(&ev, 1, SDL_ADDEVENT, 0, 0) != 1) return i;
 	}
 	return count;
 }
@@ -61,6 +64,9 @@ bool push_wheel(Sint32 y, Uint32 direction) {
 	std::memset(&ev, 0, sizeof ev);
 	ev.type = SDL_MOUSEWHEEL;
 	ev.wheel.y = y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+	ev.wheel.preciseY = static_cast<float>(y);
+#endif
 	ev.wheel.direction = direction;
 	return SDL_PushEvent(&ev) == 1;
 }
@@ -153,6 +159,65 @@ bool wheel_scrolled_while_inactive_is_not_summed_on_the_first_active_poll() {
 	return ok;
 }
 
+bool taps_between_frames() {
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+	SDL_Event ev{};
+	ev.type = SDL_KEYDOWN;
+	ev.key.keysym.scancode = SDL_SCANCODE_W;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	ev.type = SDL_KEYUP;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	ev = {};
+	ev.type = SDL_MOUSEBUTTONDOWN;
+	ev.button.button = SDL_BUTTON_LEFT;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	ev.type = SDL_MOUSEBUTTONUP;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	unsigned char keys[RS2_INPUT_KEY_COUNT], buttons[RS2_INPUT_BTN_COUNT];
+	long wheel;
+	rs2_input_backend_poll_keys(keys);
+	rs2_input_backend_poll_mouse(buttons, &wheel);
+	bool ok = expect(keys[DIK_W] && buttons[0], "quick W and left click between frames");
+	rs2_input_backend_poll_keys(keys);
+	rs2_input_backend_poll_mouse(buttons, &wheel);
+	return expect(!keys[DIK_W] && !buttons[0], "release after a short press") && ok;
+}
+
+LRESULT CALLBACK close_proc(HWND, UINT message, WPARAM, LPARAM) {
+	if (message == WM_CLOSE) PostQuitMessage(0);
+	return 0;
+}
+
+bool window_messages() {
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+	rs2_msg_reset();
+	WNDCLASSEX wc{};
+	wc.cbSize = sizeof(wc);
+	wc.lpfnWndProc = close_proc;
+	wc.lpszClassName = "rs2_input";
+	RegisterClassEx(&wc);
+	HWND hwnd = CreateWindowEx(0, wc.lpszClassName, "", 0, 0, 0, 640, 480,
+	                           nullptr, nullptr, nullptr, nullptr);
+	MSG m;
+	if (!hwnd || !PeekMessage(&m, nullptr, 0, 0, PM_REMOVE)) return false;
+	for (auto event : {SDL_WINDOWEVENT_FOCUS_LOST, SDL_WINDOWEVENT_FOCUS_GAINED,
+	                   SDL_WINDOWEVENT_CLOSE}) {
+		SDL_Event e{};
+		e.type = SDL_WINDOWEVENT;
+		e.window.event = event;
+		if (SDL_PushEvent(&e) != 1) return false;
+		if (!expect(PeekMessage(&m, nullptr, 0, 0, PM_REMOVE) && m.hwnd == hwnd,
+		            "deliver focus and close without a separate SDL_QUIT")) return false;
+		if (event == SDL_WINDOWEVENT_CLOSE) {
+			if (!expect(m.message == WM_CLOSE, "close button")) return false;
+			DispatchMessage(&m);
+		} else if (!expect(m.message == WM_ACTIVATEAPP &&
+		                   m.wParam == (event == SDL_WINDOWEVENT_FOCUS_GAINED), "focus")) return false;
+	}
+	return expect(PeekMessage(&m, nullptr, 0, 0, PM_REMOVE) && m.message == WM_QUIT,
+	              "normal exit from dispatched WM_CLOSE");
+}
+
 }  // namespace
 
 int main() {
@@ -167,6 +232,8 @@ int main() {
 	ok = wheel_notches_sum_at_wheel_delta_with_flipped_inverted() && ok;
 	ok = quit_survives_a_flood_while_the_game_waits_inactive() && ok;
 	ok = wheel_scrolled_while_inactive_is_not_summed_on_the_first_active_poll() && ok;
+	ok = taps_between_frames() && ok;
+	ok = window_messages() && ok;
 	SDL_Quit();
 	return ok ? 0 : 1;
 }

@@ -117,6 +117,37 @@ bool hook_and_unknown_ok() {
 	return true;
 }
 
+bool directional_light_ok() {
+	rs2_ffp_state_reset();
+	IDirect3DDevice8 dev;
+	const auto &sun = rs2_ffp_state_get()->light;
+	const auto key = rs2_ffp_shader_key(RS2_FVF_NX);
+	D3DLIGHT8 light{};
+	light.Type = D3DLIGHT_DIRECTIONAL;
+	light.Direction = D3DVECTOR(3, -4, 0);
+	light.Diffuse = {0.1f, 0.2f, 0.3f, 1};
+	light.Ambient = {0.4f, 0.5f, 0.6f, 1};
+	light.Specular = {0.7f, 0.8f, 0.9f, 1};
+	if (!expect(dev.SetLight(0, &light) == S_OK && !sun.enabled &&
+	                dev.LightEnable(0, TRUE) == S_OK && sun.enabled &&
+	                sun.to_light[0] == -0.6f && sun.to_light[1] == 0.8f &&
+	                sun.diffuse[0] == 0.1f && sun.ambient[1] == 0.5f && sun.specular[2] == 0.9f,
+	            "SetLight normalizes the direction towards the sun and copies each color"))
+		return false;
+	light.Direction = D3DVECTOR();
+	if (!expect(FAILED(dev.SetLight(0, &light)) && FAILED(dev.SetLight(0, nullptr)) &&
+	                FAILED(dev.LightEnable(1, FALSE)) && sun.enabled && sun.to_light[0] == -0.6f,
+	            "invalid light leaves slot zero intact"))
+		return false;
+	if (!expect(dev.LightEnable(0, FALSE) == S_OK && !sun.enabled &&
+	                dev.LightEnable(0, TRUE) == S_OK && sun.diffuse[2] == 0.3f &&
+	                rs2_ffp_shader_key(RS2_FVF_NX) == key,
+	            "light changes preserve uniforms and reuse the program"))
+		return false;
+	rs2_ffp_state_reset();
+	return expect(!sun.enabled && sun.ambient[1] == 0, "reset clears the scene light");
+}
+
 bool key_toggles_ok() {
 	rs2_ffp_state_reset();
 	const std::uint64_t base = rs2_ffp_shader_key(RS2_FVF_NX);
@@ -469,6 +500,7 @@ bool raster_viewport_ok() {
 int self_test() {
 	if (!defaults_ok()) return 1;
 	if (!hook_and_unknown_ok()) return 1;
+	if (!directional_light_ok()) return 1;
 	if (!key_toggles_ok()) return 1;
 	if (!fvf_keys_ok()) return 1;
 	if (!up_snapshot_ok()) return 1;

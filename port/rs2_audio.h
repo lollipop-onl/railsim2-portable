@@ -1,7 +1,5 @@
-// Stub audio backend: intern PCM into a buffer handle (#93, parent #7).
-// See docs/porting/audio-seams.md. Check preset links this stub only.
-// A later OpenAL TU can replace rs2_audio_backend_* without changing intern
-// or CWave play / stop / volume / 3D / listener call shapes.
+// PCM interning and per-wave playback. Without an OpenAL context, operations
+// are recorded so the check preset never needs an audio device.
 
 #pragma once
 
@@ -12,15 +10,30 @@ struct Rs2AudioBuffer;
 // Opaque interned PCM buffer. Null is invalid (bad PCM / null args).
 using Rs2AudioBufferHandle = const Rs2AudioBuffer *;
 
-// Last play / stop / volume / 3D record. Check stub only; OpenAL will drive
-// a real source from the same handle.
 struct Rs2AudioPlayRecord {
 	Rs2AudioBufferHandle buffer;
 	int playing;    // 1 after play, 0 after stop
 	int ms;         // Play(ms): <0 looping from 0, else start offset
 	int volume_db;  // hundredths of a dB; 0 is DS-style max
 	float x, y, z;  // source position, meters
+	bool spatial;   // CWaveArray temporarily changes svs.f3D at load time
 };
+
+// Multiple wheel and UI sounds can overlap while sharing the same PCM.
+struct Rs2AudioSource {
+	Rs2AudioPlayRecord state{};
+	void play(int ms);
+	void stop();
+	void set_volume(int db);
+	void set_pos(float x, float y, float z);
+	bool playing();
+};
+
+bool rs2_audio_open();
+bool rs2_audio_is_open();
+void rs2_audio_close();
+void rs2_audio_set_master_volume(int db);
+int rs2_audio_stub_master_volume();
 
 struct Rs2AudioListener {
 	float px, py, pz;  // listener position, meters
@@ -35,7 +48,7 @@ bool rs2_audio_intern(const Rs2WavPcm *pcm, Rs2AudioBufferHandle *out);
 
 const Rs2WavPcm *rs2_audio_buffer_pcm(Rs2AudioBufferHandle buf);
 
-// Playback / 3D / listener (stub records; OpenAL later)
+// Buffer-only clients use one default source per buffer.
 void rs2_audio_play(Rs2AudioBufferHandle buf, int ms);
 void rs2_audio_stop(Rs2AudioBufferHandle buf);
 void rs2_audio_set_volume(Rs2AudioBufferHandle buf, int db);
@@ -48,7 +61,7 @@ void rs2_audio_set_listener_sens(float f);
 const Rs2AudioPlayRecord *rs2_audio_stub_last();
 const Rs2AudioListener *rs2_audio_stub_listener();
 
-// --- thin backend (stub here; OpenAL later) ---
+// Backend hooks for the buffer-only API.
 
 void rs2_audio_backend_reset();
 bool rs2_audio_backend_intern(const Rs2WavPcm *pcm, Rs2AudioBufferHandle *out);

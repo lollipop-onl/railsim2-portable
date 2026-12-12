@@ -37,6 +37,13 @@ bool rs2_ffp_gl_draw(const Rs2FfpUpRecord *record);
 // window, draw, or Present.
 bool rs2_ffp_gl_apply_uniforms(unsigned program);
 
+// The device owns the selected textures. Upload lazily, so UnlockRect can
+// update the selected texture without another SetTexture.
+void rs2_ffp_gl_select_texture(unsigned stage, IDirect3DTexture8 *texture);
+void rs2_ffp_gl_forget_texture(IDirect3DTexture8 *texture);
+// GL names are local to the window's context.
+void rs2_ffp_gl_reset();
+
 // Upload CPU RGBA8 pixels to GL_TEXTURE_2D for sampler u_tex0 / u_tex1.
 // stage must be 0 or 1. Unbound stages use a 1x1 white texel on apply.
 //

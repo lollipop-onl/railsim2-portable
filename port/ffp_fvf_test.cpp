@@ -154,6 +154,12 @@ bool vb_roundtrip_ok() {
 		return false;
 
 	void *p = nullptr;
+	if (!expect(FAILED(rs2_ffp_vb_lock(vb, 1, ~0u, &p, 0)) && !p &&
+	                FAILED(rs2_ffp_vb_lock(vb, sizeof(src), 0, &p, 0)) && !p,
+	            "lock rejects a wrapped end or empty range")) {
+		rs2_ffp_vb_release(vb);
+		return false;
+	}
 	if (!expect(rs2_ffp_vb_lock(vb, 0, 0, &p, 0) == S_OK && p, "lock")) {
 		rs2_ffp_vb_release(vb);
 		return false;
@@ -188,6 +194,15 @@ bool up_record_ok() {
 	if (!expect(rs2_ffp_set_fvf(RS2_FVF_TL) == S_OK, "set FVF_TL")) return false;
 	if (!expect(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 1, verts, 99) != S_OK,
 	            "bad stride"))
+		return false;
+	if (!expect(FAILED(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 0x80000001u,
+	                                            verts, sizeof(VtxTL))) &&
+	                FAILED(rs2_ffp_draw_primitive_up(D3DPT_TRIANGLEFAN, ~0u,
+	                                                verts, sizeof(VtxTL))) &&
+	                FAILED(rs2_ffp_draw_primitive_up(D3DPT_POINTLIST, 0x40000001u,
+	                                                verts, sizeof(VtxTL))) &&
+	                rs2_ffp_up_count() == 0,
+	            "overflow in vertex count or byte count cannot wrap to a small draw"))
 		return false;
 	if (!expect(rs2_ffp_draw_primitive_up(D3DPT_LINELIST, 1, verts, sizeof(VtxTL)) ==
 	                S_OK,

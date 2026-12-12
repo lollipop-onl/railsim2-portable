@@ -10,6 +10,7 @@
 #endif
 
 #if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
+#include "ffp_gl.h"
 #include <SDL.h>
 #endif
 
@@ -126,7 +127,10 @@ bool rs2_ffp_window_destroy(Rs2FfpWindowHandle window) {
 	return false;
 #else
 	if (!window) return false;
-	if (g_current == window) g_current = nullptr;
+	if (g_current == window) {
+		rs2_ffp_gl_reset();
+		g_current = nullptr;
+	}
 	if (window->context) {
 		SDL_GL_DeleteContext(window->context);
 		window->context = nullptr;

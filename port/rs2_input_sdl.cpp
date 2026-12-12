@@ -15,12 +15,15 @@
 #include <dinput.h>
 #include <SDL.h>
 
+#include <cmath>
 #include <cstring>
 
 namespace {
 
 int g_cur_x;
 int g_cur_y;
+bool g_capture;
+bool g_relative;
 unsigned char g_scan_to_dik[SDL_NUM_SCANCODES];
 bool g_map_ready;
 
@@ -94,37 +97,35 @@ SDL_Window *ffp_sdl_window() {
 
 // Win32 WHEEL_DELTA. DIMOUSESTATE.lZ and GetWheel() callers use this scale.
 long drain_wheel() {
-	long delta = 0;
+	double delta = 0;
 	for (;;) {
 		SDL_Event ev[16];
 		const int n =
 		    SDL_PeepEvents(ev, 16, SDL_GETEVENT, SDL_MOUSEWHEEL, SDL_MOUSEWHEEL);
 		if (n <= 0) break;
 		for (int i = 0; i < n; ++i) {
-			long y = ev[i].wheel.y;
+			double y = ev[i].wheel.y;
+#if SDL_VERSION_ATLEAST(2, 0, 18)
+			// sdl2-compat can report zero integer notches on a trackpad.
+			if (ev[i].wheel.preciseY) y = ev[i].wheel.preciseY;
+#endif
 			if (ev[i].wheel.direction == SDL_MOUSEWHEEL_FLIPPED) y = -y;
 			delta += y * 120;
 		}
 	}
-	return delta;
+	return std::lround(delta);
 }
 
-// Nothing else dequeues these. Left queued they fill SDL's 65535-event queue,
-// and SDL then drops SDL_QUIT and window events as well (#212). The state
-// APIs are updated when SDL_PumpEvents generates the event, not when it is
-// dequeued, so flushing after the state read loses no input.
-// SDL_EventState(SDL_IGNORE) is not used: SDL_VideoInit's SDL_StartTextInput
-// re-enables the text events, so an ignore would depend on init order.
-// Once rs2_ime reads SDL_TEXTEDITING / SDL_TEXTINPUT, stop flushing those two
-// here, or rs2_ime would never see them.
-constexpr Uint32 kLastKeyboardEvent = SDL_MOUSEMOTION - 1;
-
-void discard_keyboard_events() {
-	SDL_FlushEvents(SDL_KEYDOWN, kLastKeyboardEvent);
-}
-
-void discard_mouse_motion_and_button_events() {
-	SDL_FlushEvents(SDL_MOUSEMOTION, SDL_MOUSEBUTTONUP);
+// State polling alone loses taps that begin and end between two frames.
+// Consume these ranges only, leaving window and quit events for rs2_msg.
+template <typename Fn>
+void drain_presses(Uint32 first, Uint32 last, Fn on_press) {
+	SDL_Event events[32];
+	int n;
+	while ((n = SDL_PeepEvents(events, 32, SDL_GETEVENT, first, last)) > 0) {
+		for (int i = 0; i < n; ++i)
+			if (events[i].type == first) on_press(events[i]);
+	}
 }
 
 void read_client_cursor(SDL_Window *win, int *x, int *y) {
@@ -156,7 +157,12 @@ void rs2_input_backend_poll_keys(unsigned char out[RS2_INPUT_KEY_COUNT]) {
 		const unsigned char dik = g_scan_to_dik[i];
 		if (dik) out[dik] = static_cast<unsigned char>(RS2_INPUT_DOWN);
 	}
-	discard_keyboard_events();
+	drain_presses(SDL_KEYDOWN, SDL_KEYUP, [&](const SDL_Event &ev) {
+		const unsigned scan = ev.key.keysym.scancode;
+		if (!ev.key.repeat && scan < SDL_NUM_SCANCODES && g_scan_to_dik[scan])
+			out[g_scan_to_dik[scan]] = RS2_INPUT_DOWN;
+	});
+	SDL_FlushEvents(SDL_TEXTEDITING, SDL_MOUSEMOTION - 1);
 }
 
 void rs2_input_backend_poll_mouse(unsigned char btn[RS2_INPUT_BTN_COUNT],
@@ -174,14 +180,30 @@ void rs2_input_backend_poll_mouse(unsigned char btn[RS2_INPUT_BTN_COUNT],
 		btn[2] = static_cast<unsigned char>(RS2_INPUT_DOWN);
 	}
 	if (wheel_delta) *wheel_delta = drain_wheel();
-	discard_mouse_motion_and_button_events();
+	drain_presses(SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP, [&](const SDL_Event &ev) {
+		switch (ev.button.button) {
+		case SDL_BUTTON_LEFT: btn[0] = RS2_INPUT_DOWN; break;
+		case SDL_BUTTON_RIGHT: btn[1] = RS2_INPUT_DOWN; break;
+		case SDL_BUTTON_MIDDLE: btn[2] = RS2_INPUT_DOWN; break;
+		}
+	});
+	SDL_FlushEvent(SDL_MOUSEMOTION);
 }
 
 void rs2_input_backend_get_cursor(int *x, int *y) {
 	SDL_Window *win = ffp_sdl_window();
 	if (win) {
 		SDL_PumpEvents();
-		read_client_cursor(win, &g_cur_x, &g_cur_y);
+		if (g_relative) {
+			int dx, dy;
+			SDL_GetRelativeMouseState(&dx, &dy);
+			g_cur_x += dx;
+			g_cur_y += dy;
+		} else {
+			read_client_cursor(win, &g_cur_x, &g_cur_y);
+			// The game draws its own cursor in the client area.
+			SDL_ShowCursor(SDL_GetMouseFocus() == win ? SDL_DISABLE : SDL_ENABLE);
+		}
 	}
 	if (x) *x = g_cur_x;
 	if (y) *y = g_cur_y;
@@ -191,7 +213,23 @@ void rs2_input_backend_set_cursor(int x, int y) {
 	g_cur_x = x;
 	g_cur_y = y;
 	SDL_Window *win = ffp_sdl_window();
-	if (win) SDL_WarpMouseInWindow(win, x, y);
+	if (win && !g_relative && SDL_GetKeyboardFocus() == win)
+		SDL_WarpMouseInWindow(win, x, y);
+}
+
+void rs2_input_backend_capture(bool enabled, int x, int y) {
+	if (g_capture == enabled) return;
+	g_capture = enabled;
+	if (auto *win = ffp_sdl_window()) {
+		if (enabled && SDL_GetKeyboardFocus() == win) {
+			g_relative = SDL_SetRelativeMouseMode(SDL_TRUE) == 0;
+			SDL_GetRelativeMouseState(nullptr, nullptr);
+		} else if (g_relative) {
+			SDL_SetRelativeMouseMode(SDL_FALSE);
+			g_relative = false;
+		}
+	}
+	rs2_input_backend_set_cursor(x, y);
 }
 
 #endif  // RS2_HAVE_SDL2

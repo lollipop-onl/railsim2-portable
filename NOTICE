@@ -288,6 +288,44 @@ modified work but are not listed as "changed upstream files".
     lib/vertex.h    -- VTX_TL .. VTX_NX2: DWORD d -> D3DCOLOR d;
                        Win32 layout unchanged, LP64 now matches the FVF
 
+2026-12-13 -- Preserve train departure times on 64-bit hosts (#10 / #54)
+
+  Modified upstream sources (pinned by rs2_traingroup_self_test and rs2_roundtrip):
+    CTrainGroup.cpp -- read and save DepartureTime as two 32-bit words
+                       without overwriting adjacent train state
+    Script.h        -- remove the roundtrip-only word pair declaration
+
+2026-12-13 -- Render the game UI text atlas without GDI (#16)
+
+  Modified upstream sources (pinned by rs2_font_self_test):
+    lib/texture.cpp -- route CalcTextRect and DrawInText through the native
+                       font backend, reject oversized paths and free failed
+                       texture cache entries (also rs2_tex_trans_self_test)
+
+2026-12-13 -- Draw and pick parsed X-file meshes (#6 / #45)
+
+  Modified upstream sources (pinned by rs2_d3d8_mesh_self_test):
+    lib/mesh.cpp    -- retain indexed geometry and material lighting when
+                       loading a portable X-file for drawing, picking and
+                       shadow volumes. Cache by transparency key, reject
+                       overlong paths and release failed mesh entries.
+    lib/graphic.h   -- copy four bytes in F2DW on LP64 hosts
+    lib/render.h    -- pass fog distances through F2DW
+
+2026-12-13 -- Play WAV effects through optional OpenAL (#7)
+
+  Modified upstream sources (pinned by rs2_wave_load_self_test and rs2_sample_jp):
+    lib/wave.cpp, lib/wave.h -- resolve plugin-relative WAV paths and keep
+                       playback state per wave sharing the same PCM
+    lib/sound.cpp   -- route the listener and master volume to the audio backend
+    CConfigMode.cpp -- keep sound settings when DirectSound is absent on the port
+
+2026-12-13 -- Use client coordinates for menus and relative camera input (#8)
+
+  Modified upstream sources (pinned by rs2_input_cursor_self_test):
+    CCursor.cpp     -- reserve pointer capture for camera and arrow modes,
+                       restoring the menu position when released
+
 Upstream is frozen, so what this fork keeps is the game's observable
 behavior, not upstream's text: game-source edits are mechanical or
 covered by a check test (see AGENTS.md). Further changes must update

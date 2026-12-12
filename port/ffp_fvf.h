@@ -1,5 +1,5 @@
-// Closed D3D8 FVF stride / attribute table, CPU vertex buffer, DrawPrimitiveUP
-// ring record (#74, parent #5). No GL draw. FVF_S is deferred and rejected.
+// Closed D3D8 FVF table, CPU vertex buffers and a shared record ring for
+// DrawPrimitive and DrawPrimitiveUP. FVF_S is deferred and rejected.
 
 #pragma once
 

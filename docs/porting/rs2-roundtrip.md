@@ -12,13 +12,18 @@
 
 Missing fixture → exit **77** (`SKIP_RETURN_CODE`).
 
+`rs2_traingroup_self_test` links `railsim2_native` and reads the five enabled
+train groups in the same fixture. It closes each group before the first
+`Train` block to avoid loading the train plugins. It checks the enabled flag,
+both departure-time words, door state and direction after saving.
+
 ## Local
 
 ```bash
 ./scripts/check.sh
 # or:
-cmake --build --preset check --target rs2_roundtrip
-ctest --preset check --output-on-failure -R rs2_roundtrip
+cmake --build --preset check --target rs2_roundtrip rs2_traingroup_test
+ctest --preset check --output-on-failure -R 'rs2_roundtrip|rs2_traingroup'
 ```
 
 ## Diff classification (#54, Sample.rs2)
@@ -27,7 +32,7 @@ ctest --preset check --output-on-failure -R rs2_roundtrip
 |----------|--------|
 | Load hang at `TexAnimState` | **Fixed** — real `CTexAnimState::Read`/`Save` in seams (stub returned non-NULL forever) |
 | `%p` width / case | **Fixed** — `rs2_ptr32_serial` reverse-maps `g_AddressMap`; `RS2_PTR_FMT "%08X"` under `RS2_ROUNDTRIP` |
-| `DepartureTime` / `PDWORD` on LP64 | **Fixed** — `rs2_asgn_pointer32_pair` on load; `uint32_t[2]` save |
+| `DepartureTime` / `PDWORD` on LP64 | **Fixed** — the game and harness both read and write the double as two 32-bit hex words, low word first |
 | `Enabled` cleared after load | **Fixed** — 64-bit `AsgnPointer` into `double m_DepartureTime` overwrote adjacent `bool`s |
 | `SeekList` / `PointList` order | **Fixed** — `vector` instead of `set` under `RS2_ROUNDTRIP` |
 | `DiaInst` map iteration order | **Fixed** — `m_DiaOrder` preserves file order |

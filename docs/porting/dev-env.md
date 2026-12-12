@@ -20,7 +20,7 @@ brew bundle --file Brewfile
 | Tool | Purpose |
 |------|---------|
 | cmake | Configure presets |
-| ninja | Native builds (objects + linked `railsim2` stub) |
+| ninja | Native builds and linked `railsim2` executable |
 | ccache | Optional compile cache (wired later) |
 
 ## Commands
@@ -33,7 +33,31 @@ brew bundle --file Brewfile
 | `cmake --preset check` | Configure AppleClang native target |
 | `cmake --build --preset check` | Compile allowlisted sources and link `railsim2` |
 | `ctest --preset check` | Smoke + `Sample.rs2` roundtrip + text `.x` load + path join (see [rs2-roundtrip.md](rs2-roundtrip.md), [x-file-parser.md](x-file-parser.md), [path-seams.md](path-seams.md)) |
-| `cmake --preset runtime` | Same sources, plus **optional** SDL2 / OpenGL / OpenAL search. Not CI. |
+| `cmake --preset runtime` | Optimized build with optional SDL2, OpenGL, PNG, FreeType and OpenAL discovery. |
+
+## Runtime checks
+
+Install the [runtime dependencies](../../README.md#run-the-native-game). On
+macOS, set `CMAKE_PREFIX_PATH="$(brew --prefix)"` in the environment when
+configuring manually. The launcher sets this for you. CMake reports each
+library it finds. The CI runtime job requires all five libraries. A system
+without an audio device can still run the simulation.
+
+* `rs2_null_device_start` runs the English distribution with a recording device.
+* `rs2_sample_jp` checks five moving train groups before and after an edit,
+  save and restart, with no display. Inspect `build/<preset>/sample_jp/sample.log`
+  and `reload.log` for the CP932 debug stream and ASCII summaries.
+* `cmake --build --preset runtime --target sample_gl` repeats the first
+  session on the actual GL device. It reads back both views before the buffer
+  swap, checks GL errors and image diversity, then reloads on the recording
+  device. The screenshots provide a way to inspect image quality manually.
+* Linux CI runs `rs2_ffp_smoke` and `rs2_input_sdl_test` under Xvfb and uses
+  `ALSOFT_DRIVERS=null` for the OpenAL Soft smoke test.
+
+For a bounded manual run, set `RS2_QUIT_AFTER_FRAMES` to a positive integer.
+The counter includes opening frames. `RS2_NULL_DEVICE=1` selects the recording
+device even on a machine with a display. Use a disposable data directory for
+tests that modify layouts.
 
 ## Compile firewall
 

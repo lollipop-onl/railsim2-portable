@@ -4,6 +4,9 @@
 
 #include "ffp_fvf.h"
 
+#include <d3dx8.h>
+
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -75,6 +78,7 @@ void apply_init_defaults(Rs2FfpSnapshot *s) {
 	    s->material.diffuse[3] = 1.0f;
 	s->material.ambient[0] = s->material.ambient[1] = s->material.ambient[2] =
 	    s->material.ambient[3] = 1.0f;
+	s->light = {};
 }
 
 struct InitOnce {
@@ -513,6 +517,47 @@ HRESULT rs2_ffp_set_material(const void *material) {
 	if (!material) return unknown_fail("material", 0);
 	std::memcpy(&g_snap.material, material, sizeof(g_snap.material));
 	return S_OK;
+}
+
+HRESULT rs2_ffp_set_light(DWORD index, const D3DLIGHT8 *light) {
+	if (index != 0 || !light || light->Type != D3DLIGHT_DIRECTIONAL)
+		return D3DERR_INVALIDCALL;
+	const auto &d = light->Direction;
+	const float len = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+	if (!(len > 0) || !std::isfinite(len)) return D3DERR_INVALIDCALL;
+	auto &sun = g_snap.light;
+	sun.to_light[0] = -d.x / len;
+	sun.to_light[1] = -d.y / len;
+	sun.to_light[2] = -d.z / len;
+	const auto rgb = [](float *out, const D3DCOLORVALUE &c) {
+		out[0] = c.r;
+		out[1] = c.g;
+		out[2] = c.b;
+	};
+	rgb(sun.diffuse, light->Diffuse);
+	rgb(sun.specular, light->Specular);
+	rgb(sun.ambient, light->Ambient);
+	return S_OK;
+}
+
+HRESULT rs2_ffp_light_enable(DWORD index, BOOL enabled) {
+	if (index != 0) return D3DERR_INVALIDCALL;
+	g_snap.light.enabled = enabled != FALSE;
+	return S_OK;
+}
+
+Rs2FfpFog rs2_ffp_linear_fog(const Rs2FfpRs &rs) {
+	const bool table = rs.fogtablemode == D3DFOG_LINEAR;
+	if (!rs.fogenable || (!table && rs.fogvertexmode != D3DFOG_LINEAR)) return {};
+	const auto distance = [](DWORD value) {
+		const std::uint32_t bits = static_cast<std::uint32_t>(value);
+		float f;
+		std::memcpy(&f, &bits, sizeof(f));
+		return f;
+	};
+	const float start = distance(rs.fogstart), end = distance(rs.fogend);
+	if (!(end > start) || !std::isfinite(start) || !std::isfinite(end)) return {};
+	return {start, end, table};
 }
 
 std::uint64_t rs2_ffp_shader_key(DWORD fvf) {
