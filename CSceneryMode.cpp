@@ -157,12 +157,12 @@ void CSceneryMode::SpinGame(){
 		BeginScene(0);
 	}
 	if(enable_scenery_input) ScanInputScenery();
+	VideoCapture(1|(ms_PhotoMode==2 ? 4 : 0)
+		|(!g_SimulationMode->GetSimSpeed() || IsPaused() ? 2 : 0), this);
 	{
 		TIMER_RAII("EndScene");
 		EndScene();
 	}
-	VideoCapture(1|(ms_PhotoMode==2 ? 4 : 0)
-		|(!g_SimulationMode->GetSimSpeed() || IsPaused() ? 2 : 0), this);
 }
 
 /*

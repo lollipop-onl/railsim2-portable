@@ -64,6 +64,12 @@ jobs:
           ALSOFT_DRIVERS: "null"
         run: ./build/runtime/rs2_audio_smoke
 
+      - name: Test Command shortcuts on macOS
+        if: runner.os == 'macOS'
+        env:
+          SDL_VIDEODRIVER: dummy
+        run: ./build/runtime/rs2_input_sdl_test
+
       - name: Render, edit and reopen the Japanese sample on Xvfb
         if: runner.os == 'Linux'
         env:
@@ -78,6 +84,14 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: "1"
           SDL_VIDEODRIVER: x11
         run: xvfb-run -a -s "-screen 0 640x480x24" ./build/runtime/rs2_ffp_smoke
+
+      - name: Record screenshots and video on Xvfb
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          SDL_VIDEODRIVER: x11
+          ALSOFT_DRIVERS: "null"
+        run: xvfb-run -a -s "-screen 0 1024x768x24" cmake --build --preset runtime --target rs2_capture_gl_smoke
 
       - name: Run rs2_input_sdl_test on Xvfb
         if: runner.os == 'Linux'

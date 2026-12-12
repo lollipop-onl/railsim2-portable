@@ -197,6 +197,33 @@ char *rs2_fullpath(char *abs, const char *rel, size_t size) {
 	return abs;
 }
 
+char *rs2_asset_fullpath(char *abs, const char *rel, size_t size) {
+	if (!rs2_fullpath(abs, rel, size)) return nullptr;
+	namespace fs = std::filesystem;
+	std::error_code ec;
+	const fs::path requested(abs);
+	if (fs::exists(requested, ec) || ec) return abs;
+	// Look up only missing components. Refuse to pick an arbitrary match
+	// when a case-sensitive volume contains two Windows-equivalent names.
+	fs::path resolved = requested.root_path();
+	for (const auto &part : requested.relative_path()) {
+		if (fs::exists(resolved / part, ec)) {
+			resolved /= part;
+			continue;
+		}
+		fs::path match;
+		for (fs::directory_iterator it(resolved, ec), end; !ec && it != end; it.increment(ec)) {
+			const auto name = it->path().filename();
+			if (icmp(name.c_str(), part.c_str())) continue;
+			if (!match.empty()) return nullptr;
+			match = name;
+		}
+		if (ec || match.empty()) return abs;
+		resolved /= match;
+	}
+	return rs2_fullpath(abs, resolved.c_str(), size);
+}
+
 bool rs2_list_dir(const char *dir, const char *pattern, bool subdirs_only,
                   std::vector<std::string> *out) {
 	if (!dir || !out) return false;

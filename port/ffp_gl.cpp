@@ -611,11 +611,19 @@ void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z, DWORD stencil) {
 		mask |= GL_DEPTH_BUFFER_BIT;
 	}
 	if (flags & D3DCLEAR_STENCIL) {
-		// Clear the entire stencil plane even after a masked draw.
+		// Clear every stencil bit even after a masked draw.
 		glStencilMask(~0u);
 		glClearStencil(static_cast<GLint>(stencil));
 		mask |= GL_STENCIL_BUFFER_BIT;
 	}
-	if (mask != 0) glClear(mask);
+	if (mask == 0) return;
+	// GL clears ignore glViewport. A second eye or a second camera must
+	// only clear its own region, even before the first draw in that view.
+	Rs2FfpRaster r;
+	if (!current_raster(&r)) return;
+	glEnable(GL_SCISSOR_TEST);
+	glScissor(r.gl_x, r.gl_y, static_cast<GLsizei>(r.width), static_cast<GLsizei>(r.height));
+	glClear(mask);
+	glDisable(GL_SCISSOR_TEST);
 #endif
 }

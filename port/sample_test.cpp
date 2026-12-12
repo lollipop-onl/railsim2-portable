@@ -6,13 +6,18 @@
 #include "CScene.h"
 #include "CTrain.h"
 #include "CTrainGroup.h"
+#include "CTrainGroupTemplate.h"
+#include "CRailwayPluginSet.h"
 #include "CWindowCtrl.h"
+#include "CFileMode.h"
+#include "CConfigMode.h"
 #include "path.h"
 
 #include <cmath>
 #include <filesystem>
 
 #if RS2_SAMPLE_GL
+#include <SDL.h>
 #include <png.h>
 #if defined(__APPLE__)
 #define GL_SILENCE_DEPRECATION 1
@@ -36,6 +41,37 @@ constexpr char saved[] = "\x83\x5c\x83\x89.rs2";
 char new_name[] = "\x8e\x8e\x8c\xb1\x93\xc1\x8b\x7d";
 
 #if RS2_SAMPLE_GL
+bool exercise_window() {
+	static bool shadow;
+	if (frames == 1) {
+		shadow = g_ConfigMode->GetShadow();
+		SDL_SetWindowSize(SDL_GL_GetCurrentWindow(), 900, 540);
+	}
+	if (frames == 2 || frames == 5) {
+		SDL_Event key{};
+		key.type = SDL_KEYDOWN;
+		key.key.keysym.scancode = SDL_SCANCODE_S;
+#if defined(__APPLE__)
+		key.key.keysym.mod = KMOD_LGUI;
+#else
+		key.key.keysym.mod = KMOD_LCTRL;
+#endif
+		if (SDL_PushEvent(&key) != 1) return false;
+		key.type = SDL_KEYUP;
+		return SDL_PushEvent(&key) == 1;
+	}
+	if (frames == 4) return !!g_ConfigMode->GetShadow() != shadow;
+	if (frames == 7) {
+		int w, h;
+		SDL_GetWindowSize(SDL_GL_GetCurrentWindow(), &w, &h);
+		std::fprintf(stderr, "sample: window=%dx%d target=%dx%d shadow shortcut=%d\n",
+		             w, h, sv3.width, sv3.height, !!g_ConfigMode->GetShadow() == shadow);
+		return w == 900 && h == 540 && sv3.width == 640 && sv3.height == 480 &&
+		       !!g_ConfigMode->GetShadow() == shadow;
+	}
+	return true;
+}
+
 bool snapshot(const char *path) {
 	const int w = sv3.width, h = sv3.height;
 	if (w < 1 || h < 1) return false;
@@ -56,6 +92,50 @@ bool snapshot(const char *path) {
 	return error == GL_NO_ERROR && colors.size() > 64;
 }
 #endif
+
+bool preset_files() {
+	// Both editor dialogs accept a name ending in the CP932 pair 0x83 0x5c.
+	std::string name = "\x83\x89\x83\x5c";
+	if (!reload) {
+		std::string original = "\x83\x5c\x83\x89";
+		AddRailwayPluginSet(original, false);
+		if (FindRailwayPluginSet(original) == g_RailwayPluginSetList.end()) return false;
+		const auto sets = g_RailwayPluginSetList.size();
+		AddRailwayPluginSet(original, true);
+		auto railway = FindRailwayPluginSet(original);
+		if (g_RailwayPluginSetList.size() != sets || railway == g_RailwayPluginSetList.end() ||
+		    !railway->Rename(name)) return false;
+		const auto count = g_TrainGroupTemplateList.size();
+		g_TrainGroup = g_SaveFile->GetTrainGroup();
+		AddTrainGroupTemplate();
+		return g_TrainGroupTemplateList.size() == count + 1 &&
+		       g_TrainGroupTemplateList.back().Rename(name);
+	}
+	auto railway = FindRailwayPluginSet(name);
+	auto train = FindTrainGroupTemplate(name);
+	if (railway == g_RailwayPluginSetList.end() || train == g_TrainGroupTemplateList.end() ||
+	    !railway->LoadAndGet() || !train->LoadAndGet()) return false;
+	return railway->GetNameRef() == name && railway->DeleteFromDisk() && train->DeleteFromDisk();
+}
+
+bool edited_name() {
+	for (auto *g = g_SaveFile->GetTrainGroup(); g; g = g->Next())
+		if (std::strcmp(g->GetName(), new_name) == 0) return true;
+	return false;
+}
+
+bool edit_layout() {
+	g_FileMode->PushUndo();
+	g_Scene->ScanInputRailWay(2, VEC3(90, 130, 0), VEC3(550, 362, 0), true);
+	g_Scene->ScanInputRailWay(3, V3ZERO, V3ZERO, true);
+	if (!g_Scene->SetSpeedLimit(65)) return false;
+	g_SaveFile->GetTrainGroup()->SetName(new_name);
+	g_FileMode->LoadUndo();
+	if (edited_name() || std::strcmp(g_SaveFile->GetFileName(), "Sample.rs2")) return false;
+	g_FileMode->LoadRedo();
+	if (!edited_name() || std::strcmp(g_SaveFile->GetFileName(), "Sample.rs2")) return false;
+	return g_SaveFile->Save(saved, "Layout", true, true) == 0;
+}
 
 void observe(UINT count) {
 	if (count > 150) {
@@ -93,6 +173,11 @@ void observe(UINT count) {
 	}
 	++frames;
 #if RS2_SAMPLE_GL
+	if (!std::getenv("RS2_NULL_DEVICE") && !exercise_window()) {
+		std::fprintf(stderr, "sample: resize or shadow shortcut failed at frame %u\n", frames);
+		PostQuitMessage(0);
+		return;
+	}
 	if (frames == 8 && !std::getenv("RS2_NULL_DEVICE")) {
 		if (!snapshot("sample.png")) { PostQuitMessage(0); return; }
 		// Focus the real camera on a car in the current scene for a second view.
@@ -120,13 +205,15 @@ void observe(UINT count) {
 		if (!std::getenv("RS2_NULL_DEVICE")) passed = snapshot("train.png") && passed;
 #endif
 		if (passed && reload) {
-			passed = false;
-			for (auto *g = g_SaveFile->GetTrainGroup(); g; g = g->Next())
-				if (std::strcmp(g->GetName(), new_name) == 0) passed = true;
-			if (!passed) std::fprintf(stderr, "sample: missing edited train name\n");
+			passed = edited_name() && g_SaveFile->Save("Verify.rs2", "Undo", true, false) == 0;
+			if (!passed) std::fprintf(stderr, "sample: failed to recover layout edits\n");
 		} else if (passed) {
-			g_SaveFile->GetTrainGroup()->SetName(new_name);
-			passed = g_SaveFile->Save(saved, "Layout", true, true) == 0;
+			passed = edit_layout();
+			if (!passed) std::fprintf(stderr, "sample: edit, undo, redo or save failed\n");
+		}
+		if (passed && std::getenv("RS2_TEST_PRESETS") && !preset_files()) {
+			std::fprintf(stderr, "sample: failed to edit or reload plugin presets\n");
+			passed = false;
 		}
 		PostQuitMessage(0);
 	}
@@ -134,6 +221,9 @@ void observe(UINT count) {
 }  // namespace
 
 int main(int argc, char **argv) {
+	char app[] = "sample", opt[] = "-win";
+	char *options[] = {app, opt, nullptr};
+	rs2_set_args(2, options);
 	if (argc != 2 && argc != 3) return 2;
 	reload = argc == 3;
 	const auto dir = std::filesystem::absolute(argv[1]);

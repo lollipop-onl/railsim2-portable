@@ -693,6 +693,7 @@ bool CSaveFile::Load(
 		buf[copysize] = 0;
 	}else{
 		buf = LoadBinaryText(df);
+		if(!buf) return false;
 	}
 	char *str = buf, *eee, *tmp;
 	if(copy){
@@ -750,6 +751,10 @@ bool CSaveFile::Load(
 		if(!(str = AsgnInteger(eee = str, "SimulationSpeed", &ssp))) throw CSynErr(eee);
 		if(!(str = AsgnInteger(eee = str, "EarthRotation", &ert))) throw CSynErr(eee);
 		if(!(str = AsgnInteger(eee = str, "EarthRevolution", &erv))) throw CSynErr(eee);
+		if(m_Month<0 || m_Month>=12 || m_Day<0 || m_Day>=GetDaysPerMonth(m_Year, m_Month)
+			|| m_DayOfWeek<0 || m_DayOfWeek>=7 || tsc<0 || tsc>=TIME_SCALE_NUM
+			|| ssp<0 || ssp>=SIM_SPEED_NUM || ert<0 || ert>=3 || erv<0 || erv>=5)
+			throw CSynErr(eee);
 		g_SimulationMode->m_TimeScale[tsc].SetCheck();
 		g_SimulationMode->m_SimSpeed[ssp].SetCheck();
 		g_SimulationMode->m_EarthRotation[ert].SetCheck();
@@ -815,6 +820,10 @@ bool CSaveFile::Load(
 		}
 		g_Scene = NULL;
 		if(!(str = EndBlock(eee = str))) throw CSynErr(eee, ERR_ENDBLOCK);
+		CScene *selected = (CScene *)ReplaceAdr(currentscene);
+		CScene *entry = m_SceneList;
+		while(entry && entry!=selected) entry = entry->Next();
+		if(!entry) throw CSynErr(eee);
 
 		if(m_Version>=2.14f){
 			if(!(str = BeginBlock(eee = str, "Window"))) throw CSynErr(eee);
@@ -824,6 +833,7 @@ bool CSaveFile::Load(
 	}
 	catch(CSynErr err){
 		err.Handle(FlashIn("%s <%s>", m_FileName.c_str(), "Layout"), buf);
+		DELETE_A(buf);
 		return false;
 	}
 	DELETE_A(buf);
@@ -909,12 +919,13 @@ int CSaveFile::Save(
 		fclose(df);
 		return 2;
 	}
-	if(!(df = fopen(savepath, "wt"))){
+	const string saved_name = fname;
+	Rs2LayoutWriter output(savepath);
+	if(!(df = output.stream())){
 		EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)fname));
 		g_Skin->Error();
 		return 1;
 	}
-	if(upname) m_FileName = fname;
 #ifndef RS2_ROUNDTRIP
 	Rs2SaveIds save_ids;
 	m_Version = RAILSIM_VERSION;
@@ -1051,7 +1062,14 @@ int CSaveFile::Save(
 	fprintf(df, "}\n\n");
 #endif
 
-	fclose(df);
+	const auto result = output.commit(overwrite);
+	if(result==Rs2LayoutRename::Exists) return 2;
+	if(result!=Rs2LayoutRename::Renamed){
+		EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)saved_name.c_str()));
+		g_Skin->Error();
+		return 1;
+	}
+	if(upname) m_FileName = saved_name;
 	return 0;
 }
 

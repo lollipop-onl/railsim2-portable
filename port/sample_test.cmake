@@ -47,3 +47,15 @@ message(STATUS "Reload ${summary}")
 if(NOT result STREQUAL "0")
   message(FATAL_ERROR "Reload exited with ${result}. See ${WORK}/reload.log")
 endif()
+# The train close-up changes which tracks lie inside the selection rectangle.
+# Undo01 is the snapshot taken just before undo, before any reload.
+set(limits_re "^[ \t]*SpeedLimit = 65;")
+file(STRINGS "${WORK}/RailSim2/Undo/Undo00.rs2" original REGEX "${limits_re}")
+file(STRINGS "${WORK}/RailSim2/Undo/Undo01.rs2" edited REGEX "${limits_re}")
+file(STRINGS "${WORK}/RailSim2/Undo/Verify.rs2" reloaded REGEX "${limits_re}")
+list(LENGTH edited limit_count)
+if(original OR NOT limit_count OR NOT "${edited}" STREQUAL "${reloaded}" OR
+   (NOT LIVE AND NOT limit_count EQUAL 4))
+  message(FATAL_ERROR "Track speed limits changed across undo, redo or restart")
+endif()
+message(STATUS "Verified 65 km/h speed limit on ${limit_count} tracks after reload")

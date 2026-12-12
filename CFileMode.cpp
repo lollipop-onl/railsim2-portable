@@ -35,6 +35,46 @@ extern string g_LastScreenName;
 list<CLayoutInfo> g_LayoutInfoList;	//	セーブファイルリスト
 CInputDialog *g_NetworkConnectionInputDialog = NULL;	//	入力ダイアログ
 
+// Read before destroying the current scene. Files can change after enumeration.
+static char *ReadLayoutFile(const char *fname, const char *dirname){
+	char path[RS2_PATH_MAX];
+	if(rs2_layout_path(path, sizeof(path), g_BaseDir, dirname, fname) && !rs2_is_dir(path)){
+		char *data = LoadBinaryText(path);
+		if(data && *data) return data;
+		DELETE_A(data);
+	}
+	EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)fname));
+	g_Skin->Error();
+	return NULL;
+}
+
+// Load rebuilds the global scene and address maps. A failed parse must restore
+// them from a complete snapshot before simulation or rendering can resume.
+static bool ReplaceLayout(const char *fname, const char *dirname, char *data,
+	bool upname, const char *recovery){
+	string previous = g_SaveFile->GetFileName();
+	DELETE_V(g_SaveFile);
+	g_SaveFile = new CSaveFile(false);
+	if(g_SaveFile->Load(fname, dirname, true, upname, NULL, NULL, false, data)){
+		if(!upname) g_SaveFile->SetFileName(previous.data());
+		return true;
+	}
+	DELETE_V(g_SaveFile);
+	if(recovery){
+		g_SaveFile = new CSaveFile(false);
+		if(g_SaveFile->Load(recovery, UNDO_DIRNAME, false, false, NULL, NULL, false, NULL))
+			g_SaveFile->SetFileName(previous.data());
+		else DELETE_V(g_SaveFile);
+	}
+	if(!g_SaveFile){
+		g_SaveFile = new CSaveFile(true);
+		g_SimulationMode->InitTimeOption();
+	}
+	EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpenFile), (char *)fname));
+	g_Skin->Error();
+	return false;
+}
+
 /*
  *	ヘッダ読込
  */
@@ -91,7 +131,7 @@ bool CFileListView::ConfirmRename(
 		g_Skin->Error();
 		return false;
 	}
-	g_SaveFile->SetFileName((char *)newname.c_str());
+	if(!strcmp(oldname, g_SaveFile->GetFileName())) g_SaveFile->SetFileName(newname.data());
 	return true;
 }
 
@@ -249,6 +289,7 @@ CPopMenu *CFileMode::Dispatch(
 							lang(ErrorDuringDelete), (char *)m_FileName.c_str()));
 						g_Skin->Error();
 					}else{
+						if(m_FileName==g_SaveFile->GetFileName()) g_SaveFile->SetFileName("");
 						g_FileMode->ListFile();
 					}
 				}else{
@@ -405,19 +446,33 @@ void CFileMode::ModalFuncInterface(){
 				g_SimulationMode->InitTimeOption();
 				SetNeutral();
 				break;
-			case 20:
+			case 20: {
 				if(g_NetworkInitialized){
 					g_Skin->Error();
-					break;;
+					break;
 				}
-				ResetUndo();
-				DELETE_V(g_SaveFile);
+				char *data = ReadLayoutFile(m_NewFileName.c_str(), LAYOUT_DIRNAME);
+				if(!data) break;
+				string recovery;
+				int result = 2;
+				for(int slot = 0; result==2 && slot<UNDO_MAX; slot++){
+					recovery = FlashIn("OpenRecovery%02d.rs2", slot);
+					result = g_SaveFile->Save(recovery.c_str(), UNDO_DIRNAME, false, false);
+				}
+				if(result){
+					DELETE_A(data);
+					if(result==2) g_Skin->Error();
+					break;
+				}
 				DELETE_A(g_NetworkFileCopy);
-				g_SaveFile = new CSaveFile(false);
-				g_SaveFile->Load(m_NewFileName.c_str(),
-					LAYOUT_DIRNAME, true, true, NULL, NULL, false, NULL);
+				if(ReplaceLayout(m_NewFileName.c_str(), LAYOUT_DIRNAME, data, true, recovery.c_str()))
+					ResetUndo();
+				DELETE_A(data);
+				char path[RS2_PATH_MAX];
+				if(rs2_layout_path(path, sizeof(path), g_BaseDir, UNDO_DIRNAME, recovery.c_str()))
+					rs2_remove(path);
 				SetNeutral();
-				break;
+				break; }
 			case 30:
 				if(!g_SaveFile->Save(
 					m_NewFileName.c_str(), LAYOUT_DIRNAME, true, true)) ListFile();
@@ -581,7 +636,7 @@ void CFileMode::ScanInputInterface(){
 		CListElement *le = m_FileListView.GetFocusItem();
 		m_NewFileName = le && le->IsSelected() ? le->GetString(0) : g_SaveFile->m_FileName;
 		if(m_NewFileName.size()){
-			if(rs2_text_icmp((PUCHAR)m_NewFileName.c_str(), (PUCHAR)g_SaveFile->GetFileName()))
+			if(m_NewFileName!=g_SaveFile->GetFileName())
 				SaveFile((char *)m_NewFileName.c_str());
 			else if(!g_SaveFile->Save(
 				m_NewFileName.c_str(), LAYOUT_DIRNAME, true, true)) ListFile();
@@ -682,11 +737,8 @@ void CFileMode::ListFile(){
 	ILayoutInfo ili = m_LayoutInfoList.begin();
 	int current = -1;
 	for(; ili!=m_LayoutInfoList.end(); ili++){
-		if(!rs2_text_icmp((PUCHAR)ili->m_FileName.c_str(),
-			(PUCHAR)g_SaveFile->GetFileName())){
+		if(ili->m_FileName==g_SaveFile->GetFileName())
 			current = m_FileListView.GetItemNum();
-			g_SaveFile->SetFileName((char *)ili->m_FileName.c_str());
-		}
 		CListElement *le = m_FileListView.InsertItem(
 			-1, (char *)ili->m_FileName.c_str(), NULL, g_SkinFileIconRect);
 		le->SetString(1, (char *)ili->m_FileDate.c_str());
@@ -813,59 +865,58 @@ void CFileMode::ResetUndo(){
 void CFileMode::PushUndo(){
 	if(g_NetworkInitialized) return;
 	if(!g_ConfigMode->GetUseUndo()) return;
-	g_SaveFile->Save(FlashIn("Undo%02d.rs2", m_UndoPos), UNDO_DIRNAME, true, false);
+	if(g_SaveFile->Save(FlashIn("Undo%02d.rs2", m_UndoPos), UNDO_DIRNAME, true, false)) return;
 	m_RedoNum = 0;
 	m_UndoPos++;
 	if(m_UndoPos>=UNDO_MAX) m_UndoPos = 0;
 	if(m_UndoNum<UNDO_MAX-1) m_UndoNum++;
 }
 
+static bool RestoreHistory(int current, int next, bool snapshot){
+	const string previous = FlashIn("Undo%02d.rs2", current);
+	const string requested = FlashIn("Undo%02d.rs2", next);
+	char *data = ReadLayoutFile(requested.c_str(), UNDO_DIRNAME);
+	if(!data) return false;
+	bool ok = !snapshot || !g_SaveFile->Save(previous.c_str(), UNDO_DIRNAME, true, false);
+	if(ok) ok = ReplaceLayout(requested.c_str(), UNDO_DIRNAME, data, false, previous.c_str());
+	DELETE_A(data);
+	return ok;
+}
+
 /*
  *	アンドゥ履歴を読込
  */
 void CFileMode::LoadUndo(){
-	if(g_NetworkInitialized) return;
-	if(!g_ConfigMode->GetUseUndo()) return;
-	if(m_UndoNum){
-		if(!m_RedoNum) g_SaveFile->Save(
-			FlashIn("Undo%02d.rs2", m_UndoPos), UNDO_DIRNAME, true, false);
+	if(g_NetworkInitialized || !g_ConfigMode->GetUseUndo()) return;
+	if(!m_UndoNum){
+		g_Skin->Error();
+		return;
+	}
+	const int next = (m_UndoPos+UNDO_MAX-1)%UNDO_MAX;
+	if(RestoreHistory(m_UndoPos, next, !m_RedoNum)){
+		m_UndoPos = next;
 		m_UndoNum--;
 		m_RedoNum++;
-		m_UndoPos--;
-		if(m_UndoPos<0) m_UndoPos = UNDO_MAX-1;
-		string oldfile = g_SaveFile->GetFileName();
-		DELETE_V(g_SaveFile);
-		g_SaveFile = new CSaveFile(false);
-		g_SaveFile->Load(FlashIn("Undo%02d.rs2", m_UndoPos),
-			UNDO_DIRNAME, true, false, NULL, NULL, false, NULL);
-		g_SaveFile->SetFileName((char *)oldfile.c_str());
-		ms_ActiveMode->Enter();
-	}else{
-		g_Skin->Error();
 	}
+	ms_ActiveMode->Enter();
 }
 
 /*
  *	リドゥ履歴を読込
  */
 void CFileMode::LoadRedo(){
-	if(g_NetworkInitialized) return;
-	if(!g_ConfigMode->GetUseUndo()) return;
-	if(m_RedoNum){
+	if(g_NetworkInitialized || !g_ConfigMode->GetUseUndo()) return;
+	if(!m_RedoNum){
+		g_Skin->Error();
+		return;
+	}
+	const int next = (m_UndoPos+1)%UNDO_MAX;
+	if(RestoreHistory(m_UndoPos, next, false)){
+		m_UndoPos = next;
 		m_UndoNum++;
 		m_RedoNum--;
-		m_UndoPos++;
-		if(m_UndoPos>=UNDO_MAX) m_UndoPos = 0;
-		string oldfile = g_SaveFile->GetFileName();
-		DELETE_V(g_SaveFile);
-		g_SaveFile = new CSaveFile(false);
-		g_SaveFile->Load(FlashIn("Undo%02d.rs2", m_UndoPos),
-			UNDO_DIRNAME, true, false, NULL, NULL, false, NULL);
-		g_SaveFile->SetFileName((char *)oldfile.c_str());
-		ms_ActiveMode->Enter();
-	}else{
-		g_Skin->Error();
 	}
+	ms_ActiveMode->Enter();
 }
 
 ////////////////////////////////////////////////////////////////////////////////

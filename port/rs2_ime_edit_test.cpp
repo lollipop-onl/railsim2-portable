@@ -26,6 +26,13 @@ int press(CEditBox &edit, int key) {
 	return result;
 }
 
+void shortcut(CEditBox &edit, int key) {
+	rs2_input_stub_set_key(DIK_LCONTROL, 1);
+	press(edit, key);
+	rs2_input_stub_set_key(DIK_LCONTROL, 0);
+	ScanInputDevice();
+}
+
 }  // namespace
 
 int main() {
@@ -70,5 +77,22 @@ int main() {
 	rs2_ime_stub_commit("B");
 	other.ScanInput();
 	ok &= text(other, "B", "old editor cannot clear new focus");
+	const char *name = "\x93\xfa\x96\x7b";
+	edit.Create(0, 0, 100, 6, name);
+	shortcut(edit, DIK_C);
+	ok &= text(edit, name, "copy preserves text") && rs2_clipboard_paste() == name;
+	shortcut(edit, DIK_X);
+	ok &= text(edit, "", "cut after successful copy");
+	other.Create(0, 0, 100, 4, "AB");
+	press(other, DIK_LEFT);
+	shortcut(other, DIK_V);
+	ok &= text(other, "A\x93\xfa" "B", "paste fits one CP932 character before suffix");
+	shortcut(other, DIK_A);
+	shortcut(other, DIK_V);
+	ok &= text(other, name, "paste replaces selection");
+	ok &= rs2_clipboard_copy("a\tb\r\nignored") && rs2_clipboard_paste() == "a b";
+	edit.Create(0, 0, 100, 6, "\x81");
+	shortcut(edit, DIK_X);
+	ok &= text(edit, "\x81", "failed copy cannot erase selection") && rs2_clipboard_paste() == "a b";
 	return ok ? 0 : 1;
 }

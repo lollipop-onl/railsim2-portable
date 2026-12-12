@@ -1,6 +1,7 @@
 // Portable X-file meshes through the native CMesh and CObject paths.
 #define RS2_PATH_NO_FOPEN_WRAP 1
 #include "stdafx.h"
+#include "CShadowVolume.h"
 #include "d3d8_mesh.h"
 #include "ffp_fvf.h"
 #include "ffp_state.h"
@@ -30,6 +31,7 @@ bool subsets(IDirect3DDevice8 *dev) {
 	ID3DXMesh *mesh = nullptr;
 	REQUIRE(SUCCEEDED(rs2_d3d8_create_mesh(dev, source, &mesh)));
 	REQUIRE(mesh->GetNumVertices() == 7 && mesh->GetNumFaces() == 3);
+	REQUIRE(!(mesh->GetOptions() & D3DXMESH_32BIT));
 	REQUIRE(mesh->GetFVF() == FVF_NX);
 
 	// CShadowVolume locks all three buffers together.
@@ -59,6 +61,13 @@ bool subsets(IDirect3DDevice8 *dev) {
 	std::memcpy(&first, draw->vertices, sizeof(first));
 	REQUIRE(first.n.z == 1 && first.d == 0x40ff8000);
 	REQUIRE(SUCCEEDED(mesh->DrawSubset(2)) && rs2_ffp_up_count() == 2);
+	REQUIRE(SUCCEEDED(mesh->LockAttributeBuffer(0, &attrs)));
+	attrs[0] = 0;
+	REQUIRE(SUCCEEDED(mesh->UnlockAttributeBuffer()));
+	REQUIRE(SUCCEEDED(mesh->DrawSubset(0)));
+	REQUIRE(rs2_ffp_up_last()->prim_count == 2);
+	REQUIRE(SUCCEEDED(mesh->DrawSubset(1)));
+	REQUIRE(rs2_ffp_up_last()->prim_count == 1);
 
 	// CObject::Pick receives independently owned references.
 	IDirect3DVertexBuffer8 *vertices;
@@ -87,6 +96,58 @@ bool subsets(IDirect3DDevice8 *dev) {
 	mesh->Release();
 	source.faces[0].indices[2] = 4;
 	REQUIRE(FAILED(rs2_d3d8_create_mesh(dev, source, &mesh)) && !mesh);
+	return true;
+}
+
+bool wide_indices() {
+	// With per-face normals the final triangle needs indices 65535,
+	// 65536 and 65537, even though there are only six source positions.
+	char path[] = "rs2_mesh_wide_test.x";
+	std::FILE *file = std::fopen(path, "wbx");
+	REQUIRE(file);
+	std::fputs("xof 0302txt 0064\nMesh {6;0;0;0;,1;0;0;,0;1;0;,"
+	           "2;0;0;,3;0;0;,2;1;0;;21846;\n", file);
+	for (int i = 0; i < 21845; ++i) std::fputs("3;0,1,2;,", file);
+	std::fputs("3;3,4,5;;\nMeshMaterialList {2;21846;", file);
+	for (int i = 0; i < 21845; ++i) std::fputs("0,", file);
+	std::fputs("1;;\n", file);
+	for (int i = 0; i < 2; ++i)
+		std::fputs("Material {1;1;1;1;;0;0;0;0;;0;0;0;;}\n", file);
+	std::fputs("}}\n", file);
+	const bool written = std::fclose(file) == 0;
+	CMesh mesh;
+	const bool loaded = written && mesh.Load(FALSE, path);
+	std::remove(path);
+	REQUIRE(loaded);
+	auto *indexed = mesh.GetObject();
+	REQUIRE(indexed->GetNumVertices() == 65538 && (indexed->GetOptions() & D3DXMESH_32BIT));
+	REQUIRE(SUCCEEDED(indexed->DrawSubset(1)));
+	const auto *draw = rs2_ffp_up_last();
+	REQUIRE(draw && draw->prim_count == 1 && draw->bytes == 3 * sizeof(VTX_NX));
+	VTX_NX triangle[3];
+	std::memcpy(triangle, draw->vertices, sizeof(triangle));
+	REQUIRE(triangle[0].x == 2 && triangle[1].x == 3 && triangle[2].y == 1);
+
+	CObject object;
+	object.SetMesh(&mesh);
+	VEC3 hit;
+	REQUIRE(object.Pick(VEC3(2.25f, 0.25f, 1), VEC3(0, 0, -1), &hit, nullptr, 3));
+	REQUIRE(hit.x == 2.25f && hit.y == 0.25f && hit.z == 0);
+
+	// Only the last material casts a shadow. The three silhouette edges
+	// must all be on that triangle, including the vertices beyond 65535.
+	mesh.ResetMatFlag(0);
+	mesh.SetMatFlag(0, 1);
+	sv3.capsMaxPrim = 65535;
+	CShadowVolume shadow;
+	shadow.Reset();
+	shadow.BuildFromMesh(&object, VEC3(0, 0, -1));
+	shadow.Render();
+	draw = rs2_ffp_up_last();
+	REQUIRE(draw && draw->fvf == FVF_S && draw->prim_count == 3);
+	VTX_S edges[9];
+	std::memcpy(edges, draw->vertices, sizeof(edges));
+	for (int i = 0; i < 9; i += 3) REQUIRE(edges[i].x >= 2 && edges[i + 1].x >= 2);
 	return true;
 }
 
@@ -218,7 +279,7 @@ int main(int argc, char **argv) {
 	if (!distribution(&device, root)) return 1;
 	sv3.pDev = &device;
 	const auto game = root / "en/RailSim2";
-	const bool ok = field(game / "Surface/Default") && cache(game / "Skin/Default_Blue") &&
+	const bool ok = wide_indices() && field(game / "Surface/Default") && cache(game / "Skin/Default_Blue") &&
 	                environment(game);
 	sv3.pDev = nullptr;
 	return ok ? 0 : 1;

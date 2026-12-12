@@ -25,6 +25,8 @@ int rs2_mkdir(const char *path);
 int rs2_rename(const char *from, const char *to);
 int rs2_remove(const char *path);
 char *rs2_fullpath(char *abs, const char *rel, size_t size);
+// Read-only plugin references can use Windows spelling, e.g. train2.txt.
+char *rs2_asset_fullpath(char *abs, const char *rel, size_t size);
 
 bool rs2_list_dir(const char *dir, const char *pattern, bool subdirs_only,
                   std::vector<std::string> *out);

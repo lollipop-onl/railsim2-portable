@@ -720,7 +720,7 @@ target_compile_definitions(rs2_sample_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL
 target_link_libraries(rs2_sample_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
 if(RS2_HAVE_OPENGL AND RS2_HAVE_SDL2 AND RS2_HAVE_PNG)
   target_compile_definitions(rs2_sample_test PRIVATE RS2_SAMPLE_GL=1)
-  target_link_libraries(rs2_sample_test PRIVATE OpenGL::GL PNG::PNG)
+  target_link_libraries(rs2_sample_test PRIVATE OpenGL::GL PNG::PNG SDL2::SDL2)
   add_custom_target(sample_gl
     COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_sample_test>" -DLIVE=ON
       "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2"
@@ -822,4 +822,56 @@ if(EXISTS "${RS2_ROUNDTRIP_FIXTURE}")
       "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/en/RailSim2"
       "-DWORK=${CMAKE_BINARY_DIR}/missing_station/RailSim2"
       -P "${CMAKE_SOURCE_DIR}/port/missing_station_test.cmake")
+endif()
+
+# Mesh, texture and wave paths in plugin scripts and .x files are CP932.
+target_sources(rs2_wave_load_test PRIVATE port/rs2_text.cpp)
+target_link_libraries(rs2_wave_load_test PRIVATE Iconv::Iconv)
+add_test(NAME rs2_plugin_path_test
+  COMMAND python3 "${CMAKE_SOURCE_DIR}/port/plugin_path_test.py"
+    "${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2"
+    "$<TARGET_FILE:rs2_sample_test>" "$<TARGET_FILE:rs2_roundtrip>" "${RS2_HAVE_PNG}")
+
+# Capture the rendered client area before Present, with no GDI or VfW.
+target_sources(railsim2_native PRIVATE port/rs2_capture.cpp)
+add_executable(rs2_capture_test port/rs2_capture_test.cpp)
+target_include_directories(rs2_capture_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_capture_test PRIVATE . lib port)
+target_compile_options(rs2_capture_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_capture_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+target_link_libraries(rs2_capture_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+set(RS2_CAPTURE_COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_capture_test>"
+  "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "-DWORK=${CMAKE_BINARY_DIR}/capture")
+if(RS2_HAVE_OPENGL AND RS2_HAVE_SDL2)
+  target_link_libraries(rs2_capture_test PRIVATE SDL2::SDL2)
+  target_compile_definitions(rs2_capture_test PRIVATE RS2_CAPTURE_LIVE=1)
+  add_custom_target(rs2_capture_gl_smoke COMMAND ${RS2_CAPTURE_COMMAND}
+    -DLIVE=ON -P "${CMAKE_SOURCE_DIR}/port/rs2_capture_test.cmake"
+    DEPENDS rs2_capture_test VERBATIM)
+elseif(NOT RS2_HAVE_SDL2)
+  add_test(NAME rs2_capture_self_test COMMAND ${RS2_CAPTURE_COMMAND}
+    -P "${CMAKE_SOURCE_DIR}/port/rs2_capture_test.cmake")
+endif()
+
+# Build a new layout in-game and run its two-car train before and after reload.
+add_executable(rs2_new_layout_test port/new_layout_test.cpp)
+target_include_directories(rs2_new_layout_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+target_include_directories(rs2_new_layout_test PRIVATE . lib port)
+target_compile_options(rs2_new_layout_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+target_compile_definitions(rs2_new_layout_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX
+  RS2_HAVE_SDL2=$<BOOL:${RS2_HAVE_SDL2}>)
+target_link_libraries(rs2_new_layout_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+add_test(NAME rs2_new_layout COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_new_layout_test>"
+  "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "-DWORK=${CMAKE_BINARY_DIR}/new_layout"
+  -P "${CMAKE_SOURCE_DIR}/port/new_layout_test.cmake")
+
+if(NOT RS2_HAVE_SDL2)
+  add_executable(rs2_file_menu_test port/file_menu_test.cpp)
+  target_include_directories(rs2_file_menu_test SYSTEM BEFORE PRIVATE "${CMAKE_SOURCE_DIR}/port/stub")
+  target_include_directories(rs2_file_menu_test PRIVATE . lib port)
+  target_compile_options(rs2_file_menu_test PRIVATE -Wno-invalid-source-encoding -Wno-address-of-temporary)
+  target_compile_definitions(rs2_file_menu_test PRIVATE RS2_PORTABLE_COMPILE_FIREWALL=1 NOMINMAX)
+  target_link_libraries(rs2_file_menu_test PRIVATE "$<LINK_LIBRARY:WHOLE_ARCHIVE,railsim2_native>")
+  add_test(NAME rs2_file_menu_test COMMAND python3 "${CMAKE_SOURCE_DIR}/port/file_menu_test.py"
+    "${CMAKE_SOURCE_DIR}/Distribution/jp/RailSim2" "$<TARGET_FILE:rs2_file_menu_test>")
 endif()

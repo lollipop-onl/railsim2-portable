@@ -278,6 +278,7 @@ BOOL D3DXSphereBoundProbe(const D3DXVECTOR3* center, FLOAT radius, const D3DXVEC
 
 #define D3DX_DEFAULT ((UINT)-1)
 
+#define D3DXMESH_32BIT 0x001L
 #define D3DXMESH_VB_SYSTEMMEM 0x010L
 #define D3DXMESH_IB_SYSTEMMEM 0x100L
 #define D3DXMESH_SYSTEMMEM (D3DXMESH_VB_SYSTEMMEM | D3DXMESH_IB_SYSTEMMEM)
@@ -304,6 +305,7 @@ struct ID3DXMesh : IUnknown {
   virtual HRESULT GetIndexBuffer(LPDIRECT3DINDEXBUFFER8*) = 0;
   virtual DWORD GetNumFaces() = 0;
   virtual DWORD GetNumVertices() = 0;
+  virtual DWORD GetOptions() = 0;
   virtual DWORD GetFVF() = 0;
   HRESULT Optimize(DWORD, const DWORD*, DWORD*, DWORD*, ID3DXBuffer**, ID3DXMesh**) { return E_NOTIMPL; }
 };

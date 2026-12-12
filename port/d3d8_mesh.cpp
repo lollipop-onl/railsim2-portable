@@ -14,9 +14,15 @@
 namespace {
 
 struct IndexBuffer final : IDirect3DIndexBuffer8 {
-	std::vector<WORD> data;
+	std::vector<WORD> narrow;
+	std::vector<UINT> wide;
 	ULONG refs = 1;
 	bool locked = false;
+
+	UINT index(std::size_t i) const { return wide.empty() ? narrow[i] : wide[i]; }
+	UINT bytes() const {
+		return static_cast<UINT>(wide.empty() ? narrow.size() * sizeof(WORD) : wide.size() * sizeof(UINT));
+	}
 
 	ULONG AddRef() override { return ++refs; }
 	ULONG Release() override {
@@ -27,9 +33,10 @@ struct IndexBuffer final : IDirect3DIndexBuffer8 {
 	HRESULT Lock(UINT offset, UINT size, BYTE **out, DWORD) override {
 		if (!out) return D3DERR_INVALIDCALL;
 		*out = nullptr;
-		const auto bytes = data.size() * sizeof(WORD);
-		if (locked || offset >= bytes || size > bytes - offset) return D3DERR_INVALIDCALL;
-		*out = reinterpret_cast<BYTE *>(data.data()) + offset;
+		if (locked || offset >= bytes() || size > bytes() - offset) return D3DERR_INVALIDCALL;
+		auto *data = wide.empty() ? reinterpret_cast<BYTE *>(narrow.data())
+		                          : reinterpret_cast<BYTE *>(wide.data());
+		*out = data + offset;
 		locked = true;
 		return S_OK;
 	}
@@ -40,7 +47,7 @@ struct IndexBuffer final : IDirect3DIndexBuffer8 {
 	}
 	HRESULT GetDesc(D3DINDEXBUFFER_DESC *out) override {
 		if (!out) return D3DERR_INVALIDCALL;
-		out->Size = static_cast<UINT>(data.size() * sizeof(WORD));
+		out->Size = bytes();
 		return S_OK;
 	}
 };
@@ -50,6 +57,7 @@ struct Mesh final : ID3DXMesh {
 	IDirect3DVertexBuffer8 *vertices = nullptr;
 	IndexBuffer *indices = new IndexBuffer;
 	std::vector<DWORD> attributes;
+	std::map<DWORD, std::vector<UINT>> subsets;
 	std::vector<VTX_NX> triangles;
 	DWORD count = 0;
 	ULONG refs = 1;
@@ -70,6 +78,7 @@ struct Mesh final : ID3DXMesh {
 	}
 	DWORD GetNumFaces() override { return attributes.size(); }
 	DWORD GetNumVertices() override { return count; }
+	DWORD GetOptions() override { return D3DXMESH_SYSTEMMEM | (indices->wide.empty() ? 0 : D3DXMESH_32BIT); }
 	DWORD GetFVF() override { return FVF_NX; }
 	HRESULT GetVertexBuffer(IDirect3DVertexBuffer8 **out) override {
 		if (!out) return D3DERR_INVALIDCALL;
@@ -91,10 +100,11 @@ struct Mesh final : ID3DXMesh {
 		return indices->Lock(0, 0, out, flags);
 	}
 	HRESULT UnlockIndexBuffer() override { return indices->Unlock(); }
-	HRESULT LockAttributeBuffer(DWORD, DWORD **out) override {
+	HRESULT LockAttributeBuffer(DWORD flags, DWORD **out) override {
 		if (!out) return D3DERR_INVALIDCALL;
 		*out = nullptr;
 		if (attributes_locked) return D3DERR_INVALIDCALL;
+		if (!(flags & D3DLOCK_READONLY)) subsets.clear();
 		*out = attributes.data();
 		attributes_locked = true;
 		return S_OK;
@@ -106,16 +116,28 @@ struct Mesh final : ID3DXMesh {
 	}
 	HRESULT DrawSubset(DWORD material) override {
 		if (attributes_locked || indices->locked) return D3DERR_INVALIDCALL;
+		// Large stations have dozens of materials. Group triangle offsets
+		// once, keeping the original face order for picking and shadows.
+		if (subsets.empty()) {
+			try {
+				for (UINT i = 0; i < attributes.size(); ++i)
+					subsets[attributes[i]].push_back(i);
+			} catch (const std::bad_alloc &) {
+				subsets.clear();
+				return E_FAIL;
+			}
+		}
+		const auto subset = subsets.find(material);
+		if (subset == subsets.end()) return S_OK;
 		BYTE *data;
 		HRESULT hr = LockVertexBuffer(D3DLOCK_READONLY, &data);
 		if (FAILED(hr)) return hr;
 
 		// Expand after locking so edits through either buffer are visible.
 		UINT n = 0;
-		for (std::size_t i = 0; i < attributes.size(); ++i) {
-			if (attributes[i] != material) continue;
+		for (const auto i : subset->second) {
 			for (int k = 0; k < 3; ++k) {
-				const WORD index = indices->data[3 * i + k];
+				const UINT index = indices->index(3 * i + k);
 				if (index >= count) {
 					UnlockVertexBuffer();
 					return D3DERR_INVALIDCALL;
@@ -152,7 +174,7 @@ unsigned channel(float value) {
 }
 
 bool triangulate(const Rs2XMesh &src, std::vector<VTX_NX> &vertices,
-                 std::vector<WORD> &indices, std::vector<DWORD> &attributes) {
+                 std::vector<UINT> &indices, std::vector<DWORD> &attributes) {
 	const bool normals = !src.normals.empty();
 	if (src.faces.empty() || src.face_materials.size() != src.faces.size() ||
 	    src.normal_faces.size() != (normals ? src.faces.size() : 0) ||
@@ -166,7 +188,7 @@ bool triangulate(const Rs2XMesh &src, std::vector<VTX_NX> &vertices,
 	}
 
 	// X faces can use a different normal at each occurrence of a position.
-	std::map<std::pair<std::size_t, std::size_t>, WORD> lookup;
+	std::map<std::pair<std::size_t, std::size_t>, UINT> lookup;
 	constexpr auto max_faces = std::numeric_limits<UINT>::max() / (3 * sizeof(VTX_NX));
 	for (std::size_t i = 0; i < src.faces.size(); ++i) {
 		const auto &face = src.faces[i].indices;
@@ -184,21 +206,19 @@ bool triangulate(const Rs2XMesh &src, std::vector<VTX_NX> &vertices,
 			D3DXVec3Cross(&normal, &a, &b);
 			D3DXVec3Normalize(&normal, &normal);
 		}
-		WORD first = 0, prev = 0;
+		UINT first = 0, prev = 0;
 		for (std::size_t j = 0; j < face.size(); ++j) {
 			const std::size_t p = face[j];
 			const std::size_t n = normals ? static_cast<std::size_t>(src.normal_faces[i].indices[j]) : i;
 			if (normals && n >= src.normals.size()) return false;
-			const auto entry = lookup.emplace(std::make_pair(p, n), static_cast<WORD>(vertices.size()));
+			const auto entry = lookup.emplace(std::make_pair(p, n), static_cast<UINT>(vertices.size()));
 			if (entry.second) {
-				// Both CObject::Pick and CShadowVolume consume WORD indices.
-				if (vertices.size() > std::numeric_limits<WORD>::max()) return false;
 				const auto &v = src.positions[p];
 				const auto uv = src.uvs.empty() ? Rs2XVec2{} : src.uvs[p];
 				vertices.push_back({v.x, v.y, v.z, normals ? vec(src.normals[n]) : normal,
 				                    colors[p], uv.u, uv.v});
 			}
-			const WORD index = entry.first->second;
+			const UINT index = entry.first->second;
 			if (j == 0) first = index;
 			if (j >= 2) {
 				indices.insert(indices.end(), {first, prev, index});
@@ -221,9 +241,16 @@ HRESULT rs2_d3d8_create_mesh(IDirect3DDevice8 *device, const Rs2XMesh &source,
 		auto mesh = std::make_unique<Mesh>(device);
 		mesh->has_colors = !source.vertex_colors.empty();
 		std::vector<VTX_NX> data;
-		if (!triangulate(source, data, mesh->indices->data, mesh->attributes)) return D3DERR_INVALIDCALL;
+		std::vector<UINT> indices;
+		if (!triangulate(source, data, indices, mesh->attributes)) return D3DERR_INVALIDCALL;
 		mesh->count = data.size();
-		mesh->triangles.resize(mesh->indices->data.size());
+		mesh->triangles.resize(indices.size());
+		// Even a file with fewer than 65536 positions can exceed that
+		// limit once hard edges split positions by normal.
+		if (data.size() <= std::numeric_limits<WORD>::max() + 1u)
+			mesh->indices->narrow.assign(indices.begin(), indices.end());
+		else
+			mesh->indices->wide = std::move(indices);
 		const auto size = static_cast<UINT>(data.size() * sizeof(VTX_NX));
 		HRESULT hr = device->CreateVertexBuffer(size, 0, FVF_NX, D3DPOOL_SYSTEMMEM, &mesh->vertices);
 		if (FAILED(hr)) return hr;

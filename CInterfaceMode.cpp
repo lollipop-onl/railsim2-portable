@@ -142,8 +142,8 @@ void CInterfaceMode::SpinGame(){
 //	a = HighTimer()-b+s*a;
 //	g_StrTex->RenderLeft(TILE_UNIT*16, TILE_UNIT+FontY(TILE_UNIT),
 //		0xffff8000, 0xff000000, FlashIn("Render %.1f[ms]", (1.0-s)*a));
-	EndScene();
 	VideoCapture(0, NULL);
+	EndScene();
 	//g_Cursor.ScanInput();
 	CInterface::ProcessKey();
 	if(g_ModalDialog){

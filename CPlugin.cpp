@@ -50,7 +50,8 @@ int CPlugin::Compare(
  */
 bool CPlugin::ChDir(){
 	char path[RS2_PATH_MAX];
-	if(!rs2_path_join(path, sizeof(path), g_BaseDir, DirName(), m_ID.c_str()))
+	const string native = rs2_cp932_to_utf8(m_ID.c_str());
+	if(!rs2_path_join(path, sizeof(path), g_BaseDir, DirName(), native.c_str()))
 		return false;
 	return rs2_chdir(path)==0;
 }
@@ -242,15 +243,17 @@ bool CPluginList::List(){
 		char plugindir[RS2_PATH_MAX], defpath[RS2_PATH_MAX];
 		FILE *file;
 		if(!rs2_path_join(plugindir, sizeof(plugindir), typedir, names[i].c_str())) continue;
-		CPlugin *newpi = NewEntry((char *)names[i].c_str());
+		string id = rs2_utf8_to_cp932_lossless(names[i].c_str());
+		if(id.empty()) continue;
+		CPlugin *newpi = NewEntry(id.data());
 		if(rs2_path_join(defpath, sizeof(defpath), plugindir, TextName2()) &&
-			(file = fopen(defpath, "rb"))){
+			rs2_asset_fullpath(defpath, defpath, sizeof(defpath)) && (file = fopen(defpath, "rb"))){
 			if(!newpi->PreLoad(file)){
 				delete newpi;
 				continue;
 			}
 		}else if(TextName() && rs2_path_join(defpath, sizeof(defpath), plugindir, TextName()) &&
-			(file = fopen(defpath, "rt"))){
+			rs2_asset_fullpath(defpath, defpath, sizeof(defpath)) && (file = fopen(defpath, "rt"))){
 			if(!newpi->PreLoadOldForm(file)){
 				delete newpi;
 				continue;
@@ -276,7 +279,9 @@ bool CPluginList::ListIdsOnly() {
 	std::vector<std::string> names;
 	if(!rs2_list_dir(typedir, "*", true, &names)) return false;
 	for(size_t i = 0; i<names.size(); i++){
-		CPlugin *newpi = NewEntry((char *)names[i].c_str());
+		string id = rs2_utf8_to_cp932_lossless(names[i].c_str());
+		if(id.empty()) continue;
+		CPlugin *newpi = NewEntry(id.data());
 		newpi->m_State = 2;
 		*adr = newpi;
 		adr = &newpi->m_Next;

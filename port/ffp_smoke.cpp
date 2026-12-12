@@ -275,6 +275,25 @@ bool shadow_volume(IDirect3DDevice8 &dev) {
 	       draw_triangle(dev, 0.4f, 0xff00ffff) && pixel("stencil off", 370, 240, 0x00ffff);
 }
 
+bool split_viewports(IDirect3DDevice8 &dev) {
+	const D3DVIEWPORT8 top_right = {320, 0, 320, 240, 0, 1};
+	const D3DVIEWPORT8 full = {0, 0, kWidth, kHeight, 0, 1};
+	const DWORD flags = D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL;
+	return dev.SetViewport(&full) == S_OK &&
+	       dev.Clear(0, nullptr, flags, 0xff334455, 0.25f, 1) == S_OK &&
+	       dev.SetViewport(&top_right) == S_OK &&
+	       dev.Clear(0, nullptr, flags, 0xffabcdef, 1, 2) == S_OK &&
+	       pixel("left eye preserved", 319, 239, 0x334455) &&
+	       pixel("bottom preserved", 320, 240, 0x334455) &&
+	       pixel("top right cleared", 320, 239, 0xabcdef) &&
+	       stencil_pixel(319, 1) && stencil_pixel(320, 2) &&
+	       dev.SetViewport(&full) == S_OK && draw_triangle(dev, 0.5f, 0xff777777) &&
+	       pixel("left depth preserved", 319, 239, 0x334455) &&
+	       pixel("right depth cleared", 320, 239, 0x777777) &&
+	       dev.Clear(0, nullptr, flags, 0xff001122, 1, 0) == S_OK &&
+	       pixel("full clear restored", 40, 360, 0x001122);
+}
+
 bool run() {
 	rs2_ffp_state_reset();
 	Rs2FfpWindowHandle window = nullptr;
@@ -287,7 +306,8 @@ bool run() {
 	IDirect3DDevice8 dev;
 	const D3DVIEWPORT8 vp = {0, 0, kWidth, kHeight, 0.0f, 1.0f};
 	if (dev.SetViewport(&vp) != S_OK || !link_programs() || !depth_and_color(dev) ||
-	    !textured_pixels(dev) || !lighting_and_fog(dev) || !shadow_volume(dev)) {
+	    !textured_pixels(dev) || !lighting_and_fog(dev) || !shadow_volume(dev) ||
+	    !split_viewports(dev)) {
 		std::fprintf(stderr, "rs2_ffp_smoke: rendering failed\n");
 		rs2_ffp_window_destroy(window);
 		return false;

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <functional>
+
 struct Rs2FfpWindow;
 
 // Opaque window + GL context. Null is invalid.
@@ -21,6 +23,9 @@ struct Rs2WindowFit {
 Rs2WindowFit rs2_window_fit(int width, int height, int win_w, int win_h);
 Rs2WindowFit rs2_window_client();
 bool rs2_window_target_size(int &width, int &height);
+
+// Temporarily redirect rendering and readback, leaving the game window intact.
+bool rs2_window_offscreen(int width, int height, const std::function<bool()> &draw);
 
 // Create an SDL window with a GL 3.3 core context and make it current.
 //

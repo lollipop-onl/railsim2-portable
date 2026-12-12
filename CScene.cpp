@@ -26,8 +26,6 @@ const float SURFACE_PICK_OFFSET = 10.0f;	//	地形ピックオフセット
 
 //	外部グローバル
 extern CLineDumpN *g_LineDumpN;
-extern COffScreen g_HidefCapture;
-extern bool g_HidefCaptureFlag;
 extern bool g_SelectMultiTrackDummy;
 
 //	内部グローバル
@@ -77,6 +75,7 @@ CScene::CScene(
 	m_Struct = NULL;
 	m_SurfacePlugin = spi;
 	m_EnvPlugin = epi;
+	m_IsDumpReady = false;
 	m_Next = NULL;
 	m_SurfacePlugin->SetSwitch(this);
 	m_SurfacePlugin->SetPartsInst(this);
@@ -666,8 +665,7 @@ void CScene::RenderScene(){
 		devSetZWrite(TRUE);
 		devSetLighting(TRUE);
 		SetDirLight(VEC3(-1.0f, -2.0f, -1.0f), MAKE_CV(1.0f, 1.0f, 1.0f, 1.0f));
-		if(g_HidefCaptureFlag) g_HidefCapture.Begin();
-		else BeginScene();
+		BeginScene();
 	}
 	Render();
 	devSetState(D3DRS_DIFFUSEMATERIALSOURCE, D3DMCS_COLOR1);

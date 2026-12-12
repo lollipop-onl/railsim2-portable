@@ -151,14 +151,14 @@ void CShadowVolume::BuildFromMesh(
 	UINT fvfSize = D3DXGetFVFVertexSize(pMesh->GetFVF());
 
 	BYTE* pVertices = NULL;
-	WORD* pIndices = NULL;
+	BYTE* pIndices = NULL;
 	DWORD* pAttributes = NULL;
 
 	//	バッファをロック
 	if(FAILED(pMesh->LockVertexBuffer(D3DLOCK_READONLY, (BYTE **)&pVertices))){
 		return;
 	}
-	if(FAILED(pMesh->LockIndexBuffer(D3DLOCK_READONLY, (BYTE **)&pIndices))){
+	if(FAILED(pMesh->LockIndexBuffer(D3DLOCK_READONLY, &pIndices))){
 		pMesh->UnlockVertexBuffer();
 		return;
 	}
@@ -167,16 +167,19 @@ void CShadowVolume::BuildFromMesh(
 		pMesh->UnlockIndexBuffer();
 		return;
 	}
-	DWORD dwNumVertices = pMesh->GetNumVertices();
+	const bool wide = (pMesh->GetOptions() & D3DXMESH_32BIT)!=0;
+	auto index = [=](DWORD i) -> UINT {
+		return wide ? ((const UINT *)pIndices)[i] : ((const WORD *)pIndices)[i];
+	};
 	DWORD dwNumFaces = pMesh->GetNumFaces();
 
 	DWORD i, j;
 	m_TempIndex.clear();
 	for(i = 0; i<dwNumFaces; i++){
 		if(udxMesh->GetMatFlag(pAttributes[i])) continue;
-		WORD wFace0 = pIndices[3*i+0];
-		WORD wFace1 = pIndices[3*i+1];
-		WORD wFace2 = pIndices[3*i+2];
+		UINT wFace0 = index(3*i+0);
+		UINT wFace1 = index(3*i+1);
+		UINT wFace2 = index(3*i+2);
 		VEC3 v0 = *(VEC3 *)(pVertices+fvfSize*wFace0);
 		VEC3 v1 = *(VEC3 *)(pVertices+fvfSize*wFace1);
 		VEC3 v2 = *(VEC3 *)(pVertices+fvfSize*wFace2);

@@ -36,7 +36,6 @@ class CEditBox{
 	void MoveHead();
 	void MoveLast();
 	void SelectAll();
-	void Clip();
 
 public:
 	static bool IsActive(){ return ms_Active; }

@@ -140,14 +140,7 @@ int CEditBox::ScanInput(){
 	static int rep;
 	const bool was_composing = IsComp();
 	m_comp = rs2_utf8_to_cp932_lossless(rs2_ime_composition_utf8());
-	string input = EliminateTabAndCRLF(rs2_ime_take_commit_cp932());
-	if(!input.empty()){
-		// Limit the insertion itself so a full field keeps its existing suffix.
-		const int room = m_max-(int)m_str.size()+abs(m_pos-m_selpos);
-		const char *start = input.c_str(), *p = start;
-		while(*p && NextChar(p)-start<=room) p = NextChar(p);
-		if(p>start) AddString(input.substr(0, p-start));
-	}
+	AddString(EliminateTabAndCRLF(rs2_ime_take_commit_cp932()));
 	// Enter or Escape used by the IME must not accept or cancel the dialog.
 	if(was_composing || *rs2_ime_composition_utf8()){
 		rep = 0;
@@ -306,11 +299,16 @@ void CEditBox::AddChar(char c){
  *	s		: 文字列
  */
 void CEditBox::AddString(string s){
+	if(s.empty()) return;
+	// Limit the insertion itself so a full field keeps its existing suffix.
+	const int room = m_max-(int)m_str.size()+abs(m_pos-m_selpos);
+	const char *start = s.c_str(), *p = start;
+	while(*p && NextChar(p)-start<=room) p = NextChar(p);
+	if(p==start) return;
 	DeleteSelected();
 	ClearCharQueue();
-	m_str.insert(m_str.begin()+m_pos, s.begin(), s.end());
-	m_selpos = m_pos += s.size();
-	Clip();
+	m_str.insert(m_pos, start, p-start);
+	m_selpos = m_pos += p-start;
 	m_frame = BLINK_FRAME/5;
 }
 
@@ -318,8 +316,7 @@ void CEditBox::AddString(string s){
  *	クリップボードに切り取り
  */
 void CEditBox::ClipCut(){
-	if(m_selpos==m_pos) return;
-	ClipCopy();
+	if(!rs2_clipboard_copy(GetSelected())) return;
 	DeleteSelected();
 	m_frame = BLINK_FRAME/5;
 }
@@ -328,34 +325,14 @@ void CEditBox::ClipCut(){
  *	クリップボードにコピー
  */
 void CEditBox::ClipCopy(){
-	if(m_selpos==m_pos) return;
-	HGLOBAL hText;
-	string sel = GetSelected();
-	hText = GlobalAlloc(GMEM_DDESHARE | GMEM_MOVEABLE, sel.size()+1);
-	lstrcpy((char *)GlobalLock(hText), sel.c_str());
-	GlobalUnlock(hText);
-	OpenClipboard(svw.hWnd);
-	EmptyClipboard();
-	SetClipboardData(CF_TEXT, hText);
-	CloseClipboard();
+	rs2_clipboard_copy(GetSelected());
 }
 
 /*
  *	クリップボードから貼り付け
  */
 void CEditBox::ClipPaste(){
-	OpenClipboard(svw.hWnd);
-	HANDLE hText = GetClipboardData(CF_TEXT);
-	if(!hText) return;
-	string s = EliminateTabAndCRLF((char *)GlobalLock(hText));
-	GlobalUnlock(hText);
-	CloseClipboard();
-	DeleteSelected();
-	ClearCharQueue();
-	m_str.insert(m_str.begin()+m_pos, s.begin(), s.end());
-	m_selpos = m_pos += s.size();
-	Clip();
-	m_frame = BLINK_FRAME/5;
+	AddString(rs2_clipboard_paste());
 }
 
 /*
@@ -403,24 +380,6 @@ void CEditBox::SelectAll(){
 	m_selpos = 0;
 	m_pos = m_str.size();
 	m_frame = BLINK_FRAME/5;
-}
-
-/*
- *	文字数制限
- */
-void CEditBox::Clip(){
-	int size = m_str.size(), i;
-	if(size<=m_max) return;
-	char *s = (char *)m_str.c_str();
-
-	//	全角文字の整合性をチェックしながら消していく
-	for(i = size; i>m_max;){
-		int j = PrevChar(s, s+i)-s;
-		m_str.erase(j, i-j);
-		i = j;
-	}
-	size = m_str.size();
-	if(m_pos>size) m_selpos = m_pos = size;
 }
 
 ////////////////////////////////////////////////////////////////////////////////

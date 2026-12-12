@@ -1,4 +1,5 @@
 #include "stdafx.h"
+#include "port/layout_path.h"
 #include "CSimpleDialog.h"
 #include "CSkinPlugin.h"
 #include "CTrainPlugin.h"
@@ -241,7 +242,7 @@ void CTrainGroupTemplate::DeleteFromTree(){
  */
 bool CTrainGroupTemplate::DeleteFromDisk(){
 	char path[RS2_PATH_MAX];
-	if(!rs2_path_join(path, sizeof(path), g_BaseDir, DirName(), TextName2())
+	if(!rs2_layout_path(path, sizeof(path), g_BaseDir, DirName(), TextName2())
 		|| rs2_remove(path)){
 		EnqueueCommonDialog(new CSimpleDialog(
 			lang(ErrorDuringDelete), TextName2()));
@@ -258,13 +259,7 @@ bool CTrainGroupTemplate::Rename(
 	string &newname	//	新規名
 ){
 	string fname2 = FlashIn("%s.txt", newname.c_str());
-	char dir[RS2_PATH_MAX], from[RS2_PATH_MAX], to[RS2_PATH_MAX];
-	char *oldname = TextName2();
-	if(CheckSlash(fname2.c_str())
-		|| !rs2_path_join(dir, sizeof(dir), g_BaseDir, DirName())
-		|| !rs2_path_join(from, sizeof(from), dir, oldname)
-		|| !rs2_path_join(to, sizeof(to), dir, fname2.c_str())
-		|| (rs2_remove(to), rs2_rename(from, to))){
+	if(rs2_rename_layout(g_BaseDir, DirName(), TextName2(), fname2.c_str())!=Rs2LayoutRename::Renamed){
 		EnqueueCommonDialog(new CSimpleDialog(
 			lang(ErrorDuringRename), TextName2()));
 		g_Skin->Error();
@@ -314,15 +309,15 @@ void LoadTrainGroupTemplateList(){
 	char dir[RS2_PATH_MAX];
 	if(!rs2_path_join(dir, sizeof(dir), g_BaseDir, TGT_DIRNAME) || !rs2_is_dir(dir)) return;
 	std::vector<std::string> names;
-	if(!rs2_list_dir(dir, "*.txt", false, &names)) return;
+	if(!rs2_list_saved_files(dir, "*.txt", &names)) return;
 	for(size_t i = 0; i<names.size(); i++){
 		char fpath[RS2_PATH_MAX];
 		FILE *file;
-		string name = names[i];
-		name[name.size()-4] = 0;
+		if(names[i].size()<=4) continue;
+		string name = names[i].substr(0, names[i].size()-4);
 		g_TrainGroupTemplateList.push_back(CTrainGroupTemplate((char *)name.c_str()));
 		CTrainGroupTemplate *tgt = &*g_TrainGroupTemplateList.rbegin();
-		if(rs2_path_join(fpath, sizeof(fpath), dir, names[i].c_str()) &&
+		if(rs2_layout_path(fpath, sizeof(fpath), dir, NULL, names[i].c_str()) &&
 			(file = fopen(fpath, "rb"))){
 			if(!tgt->PreLoadTGT(file)){
 				g_TrainGroupTemplateList.pop_back();
@@ -441,7 +436,6 @@ CMenuCommand *MakeGroupSaver(
  *	テンプレート追加
  */
 void AddTrainGroupTemplate(){
-	FILE *file;
 	char dir[RS2_PATH_MAX], fpath[RS2_PATH_MAX];
 	if(!rs2_path_join(dir, sizeof(dir), g_BaseDir, TGT_DIRNAME) || !rs2_is_dir(dir)) return;
 	int i;
@@ -449,20 +443,26 @@ void AddTrainGroupTemplate(){
 		char *tname = i>1 ? FlashIn("%s (%d)", lang(NewTemplate), i) : lang(NewTemplate);
 		if(FindTrainGroupTemplate(tname)!=g_TrainGroupTemplateList.end()) continue;
 		char *fname = FlashIn("%s.txt", tname);
-		if(!rs2_path_join(fpath, sizeof(fpath), dir, fname)) continue;
-		if(file = fopen(fpath, "rb")){
-			fclose(file);
-			continue;
+		if(!rs2_layout_path(fpath, sizeof(fpath), dir, NULL, fname)) continue;
+		Rs2LayoutWriter writer(fpath);
+		if(!writer.stream()){
+			EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpen_CheckFileName), fname));
+			return;
 		}
-		if(!(file = fopen(fpath, "wt"))) continue;
+		g_TrainGroupTemplateList.emplace_back(tname);
+		CTrainGroupTemplate *tgt = &g_TrainGroupTemplateList.back();
+		g_TrainGroup->MakeTemplate(tgt);
+		tgt->Save(writer.stream());
+		const auto result = writer.commit(false);
+		if(result!=Rs2LayoutRename::Renamed){
+			g_TrainGroupTemplateList.pop_back();
+			if(result==Rs2LayoutRename::Exists) continue;
+			EnqueueCommonDialog(new CSimpleDialog(lang(CannotOpen_CheckFileName), fname));
+			return;
+		}
 		CPluginTree *tree = g_TrainEditMode->GetTree();
 		CTreeDirElement *insertpoint = tree->GetRoot();
-		g_TrainGroupTemplateList.push_back(CTrainGroupTemplate(tname));
-		CTrainGroupTemplate *tgt = &*g_TrainGroupTemplateList.rbegin();
-		g_TrainGroup->MakeTemplate(tgt);
-		CTreeFileElement *fe = tgt->InsertItem(tree->GetRoot(), tree);
-		tgt->Save(file);
-		fclose(file);
+		CTreeFileElement *fe = tgt->InsertItem(insertpoint, tree);
 		insertpoint->Sort(false);
 		tree->SelectPlugin(tgt);
 		fe->BeginRename();

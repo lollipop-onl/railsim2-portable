@@ -34,6 +34,36 @@ bool layout_names(const std::filesystem::path &tmp) {
 	std::fputs("S", f);
 	std::fclose(f);
 
+	{
+		Rs2LayoutWriter interrupted(path);
+		if (!interrupted.stream()) return false;
+		std::fputs("partial", interrupted.stream());
+	}
+	if (!expect(std::ifstream(native).get() == 'S' &&
+	            std::distance(fs::directory_iterator(dir), fs::directory_iterator()) == 1,
+	            "abandoning a save keeps the old file and removes staging data")) return false;
+	{
+		Rs2LayoutWriter first(path);
+		if (!first.stream()) return false;
+		std::fputs("unconfirmed", first.stream());
+		if (!expect(first.commit(false) == Rs2LayoutRename::Exists &&
+		            std::ifstream(native).get() == 'S', "no unconfirmed overwrite")) return false;
+	}
+	{
+		Rs2LayoutWriter writer(path);
+		if (!writer.stream()) return false;
+		std::fputs("Saved", writer.stream());
+		if (!expect(fs::file_size(native) == 1 &&
+		            writer.commit(true) == Rs2LayoutRename::Renamed &&
+		            fs::file_size(native) == 5, "publish completed file on commit")) return false;
+	}
+	{
+		Rs2LayoutWriter blocked(dir.c_str());
+		if (!blocked.stream()) return false;
+		if (!expect(blocked.commit(true) == Rs2LayoutRename::Failed &&
+		            fs::is_directory(dir), "report a failed rename")) return false;
+	}
+
 	std::ofstream(dir / u8"\U0001f686.rs2") << "unsupported";
 	std::vector<std::string> names;
 	if (!expect(rs2_list_layouts(dir.c_str(), &names) && names.size() == 1 && names[0] == sora,
@@ -151,12 +181,20 @@ int self_test() {
 	FILE *wrong = rs2_fopen(probe_wrong, "rb");
 	const bool fs_case_insensitive = (wrong != nullptr);
 	if (wrong) std::fclose(wrong);
+	if (!expect(rs2_asset_fullpath(full, "layout/CASEprobe.txt", sizeof(full)) &&
+	            std::ifstream(full).get() == 'p', "plugin paths accept case differences in each component"))
+		return 1;
 	if (!fs_case_insensitive) {
 		if (!expect(rs2_fopen(probe_wrong, "rb") == nullptr,
 		            "strict fopen rejects wrong case on case-sensitive FS"))
 			return 1;
 		if (!expect(rs2_chdir("layout") != 0,
 		            "strict chdir rejects wrong case on case-sensitive FS"))
+			return 1;
+		std::ofstream(tmp / "Layout" / "CaseProbe.TXT") << "alternate";
+		if (!expect(!rs2_asset_fullpath(full, "Layout/caseprobe.txt", sizeof(full)) &&
+		            rs2_asset_fullpath(full, "Layout/CaseProbe.TXT", sizeof(full)) &&
+		            std::ifstream(full).get() == 'a', "only an exact spelling resolves ambiguous assets"))
 			return 1;
 	}
 

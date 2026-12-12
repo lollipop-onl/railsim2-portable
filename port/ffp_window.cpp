@@ -23,22 +23,28 @@
 #endif
 #endif
 
-struct Rs2FfpWindow {
+struct Rs2FfpTarget {
 	int width, height;
+#if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
+	GLuint target = 0, color = 0, depth = 0;
+#endif
+};
+
+struct Rs2FfpWindow : Rs2FfpTarget {
 #if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
 	SDL_Window *window = nullptr;
 	SDL_GLContext context = nullptr;
-	GLuint target = 0, color = 0, depth = 0;
 #endif
 };
 
 namespace {
 Rs2FfpWindowHandle g_current = nullptr;
+Rs2FfpTarget *g_offscreen = nullptr;
 
 #if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
 int g_sdl_video_refs = 0;
 
-bool make_target(Rs2FfpWindow &win) {
+bool make_target(Rs2FfpTarget &win) {
 	glGenFramebuffers(1, &win.target);
 	glBindFramebuffer(GL_FRAMEBUFFER, win.target);
 	glGenRenderbuffers(1, &win.color);
@@ -51,6 +57,12 @@ bool make_target(Rs2FfpWindow &win) {
 	glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, win.depth);
 	glBindRenderbuffer(GL_RENDERBUFFER, 0);
 	return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+void delete_target(Rs2FfpTarget &target) {
+	glDeleteFramebuffers(1, &target.target);
+	glDeleteRenderbuffers(1, &target.depth);
+	glDeleteRenderbuffers(1, &target.color);
 }
 
 void teardown_video() {
@@ -97,10 +109,32 @@ Rs2WindowFit rs2_window_client() {
 }
 
 bool rs2_window_target_size(int &width, int &height) {
-	if (!g_current) return false;
-	width = g_current->width;
-	height = g_current->height;
+	const auto *target = g_offscreen ? g_offscreen : g_current;
+	if (!target) return false;
+	width = target->width;
+	height = target->height;
 	return true;
+}
+
+bool rs2_window_offscreen(int width, int height, const std::function<bool()> &draw) {
+#if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
+	if (!g_current || g_offscreen || width <= 0 || height <= 0 || !draw) return false;
+	struct TemporaryTarget : Rs2FfpTarget {
+		~TemporaryTarget() {
+			glBindFramebuffer(GL_FRAMEBUFFER, g_current->target);
+			delete_target(*this);
+			g_offscreen = nullptr;
+		}
+	} tile{{width, height}};
+	if (!make_target(tile)) return false;
+	g_offscreen = &tile;
+	return draw();
+#else
+	(void)width;
+	(void)height;
+	(void)draw;
+	return false;
+#endif
 }
 
 bool rs2_ffp_window_create(int width, int height, const char *title,
@@ -220,9 +254,7 @@ bool rs2_ffp_window_destroy(Rs2FfpWindowHandle window) {
 		g_current = nullptr;
 	}
 	if (window->context) {
-		glDeleteFramebuffers(1, &window->target);
-		glDeleteRenderbuffers(1, &window->depth);
-		glDeleteRenderbuffers(1, &window->color);
+		delete_target(*window);
 		SDL_GL_DeleteContext(window->context);
 		window->context = nullptr;
 	}
