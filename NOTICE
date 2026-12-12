@@ -352,6 +352,19 @@ modified work but are not listed as "changed upstream files".
     CFileMode.cpp  -- decode listed names for the UI and convert them back
                       for previews, deletion and rename without overwriting
 
+2026-12-13 -- Preserve missing station plugin reporting on layout load (#54)
+
+  Modified upstream sources (pinned by rs2_missing_station_plugin):
+    CStation.cpp    -- restore rail and timetable references, then skip
+                       platform parent lookup if the station plugin is absent
+
+2026-12-13 -- Preserve particle emitters across save and reload (#10)
+
+  Modified upstream sources (pinned by rs2_sample_jp):
+    CParticle.cpp, CParticle.h
+                    -- initialize previous speed for the first simulation
+                       step after loading or reactivating an emitter
+
 Upstream is frozen, so what this fork keeps is the game's observable
 behavior, not upstream's text: game-source edits are mechanical or
 covered by a check test (see AGENTS.md). Further changes must update

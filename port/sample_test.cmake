@@ -20,6 +20,14 @@ endif()
 if(NOT EXISTS "${WORK}/RailSim2/Layout/ソラ.rs2")
   message(FATAL_ERROR "The game did not persist the edited layout")
 endif()
+# The steam locomotive has three emitters. A non-finite emission credit
+# breaks the next load even if the train itself moved correctly.
+file(STRINGS "${WORK}/RailSim2/Layout/ソラ.rs2" emitters
+  REGEX "^[ \t]*ParticleState = 0[.][0-9]+,")
+list(LENGTH emitters emitter_count)
+if(NOT emitter_count EQUAL 3)
+  message(FATAL_ERROR "Expected three fractional particle emission credits, got ${emitter_count}")
+endif()
 # Each Address is a key in one shared lookup table across all object types.
 file(STRINGS "${WORK}/RailSim2/Layout/ソラ.rs2" addresses
   REGEX "^[ \t]*Address = [0-9a-fA-F]+;")

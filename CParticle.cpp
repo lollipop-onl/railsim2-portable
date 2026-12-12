@@ -82,6 +82,8 @@ char *CParticleState::Read(
 ){
 	char *eee;
 	if(!(str = Assignment(eee = str, "ParticleState"))) return NULL;
+	// The layout stores position and credit, but no previous speed.
+	m_OldSpeed = -1.0f;
 	if(!(str = ConstFloat(eee = str, &m_EmissionCredit))) throw CSynErr(eee);
 	if(!(str = Character2(eee = str, ','))) throw CSynErr(eee);
 	if(!(str = Vector3D(eee = str, &m_OldPos))) throw CSynErr(eee);
@@ -236,7 +238,7 @@ void CParticle::Register(
 	VEC3 pos = obj->GetPos()+V3LocalToWorld(&m_SourceCoord, &oright, &oup, &odir);
 	if(m_LinkState->m_EmissionCredit<0.0f){
 		m_LinkState->m_EmissionCredit = 0.0f;
-		m_LinkState->m_EmissionCredit = 0.0f;
+		m_LinkState->m_OldSpeed = -1.0f;
 		m_LinkState->m_OldPos = pos;
 		return;
 	}

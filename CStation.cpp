@@ -300,6 +300,7 @@ void CStation::RestoreAddress(){
 	IPlatformInst ipi = m_PlatformList.begin();
 	for(; ipi!=m_PlatformList.end(); ipi++) ipi->RestoreAddress();
 	m_DiaInst.RestoreAddress();
+	if(!m_StationPlugin) return;
 	list<CPlatformInst>::iterator pfi_itr = m_PlatformList.begin();
 	list<CPlatform>::iterator pf_itr = m_StationPlugin->m_Platform.begin();
 	for(; pfi_itr!=m_PlatformList.end(); pfi_itr++){

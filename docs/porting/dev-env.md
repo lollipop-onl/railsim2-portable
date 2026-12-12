@@ -59,6 +59,14 @@ The counter includes opening frames. `RS2_NULL_DEVICE=1` selects the recording
 device even on a machine with a display. Use a disposable data directory for
 tests that modify layouts.
 
+SDL and the native filesystem use UTF-8. The current game controls and layout
+parser still consume CP932. Edit boxes convert committed text before storing
+it and leave the selection intact if conversion would lose characters.
+Layout basenames undergo the same reversible conversion when listing,
+opening, renaming and saving files. The parent directory stays in its native
+encoding. A name that cannot round-trip through CP932 is omitted from the
+in-game layout list. Renaming a layout refuses to replace an existing file.
+
 ## Compile firewall
 
 Windows/DirectX headers are stubbed under `port/stub/` and injected with `-isystem port/stub` **before** system includes. Game code keeps `#include <d3d8.h>` etc.; only the include path changes.

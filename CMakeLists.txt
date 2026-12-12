@@ -815,3 +815,11 @@ target_sources(railsim2_native PRIVATE port/layout_path.cpp)
 target_sources(rs2_roundtrip PRIVATE port/layout_path.cpp)
 target_sources(rs2_path_test PRIVATE port/layout_path.cpp port/rs2_text.cpp)
 target_link_libraries(rs2_path_test PRIVATE Iconv::Iconv)
+
+if(EXISTS "${RS2_ROUNDTRIP_FIXTURE}")
+  add_test(NAME rs2_missing_station_plugin
+    COMMAND "${CMAKE_COMMAND}" "-DEXE=$<TARGET_FILE:rs2_roundtrip>"
+      "-DSOURCE=${CMAKE_SOURCE_DIR}/Distribution/en/RailSim2"
+      "-DWORK=${CMAKE_BINARY_DIR}/missing_station/RailSim2"
+      -P "${CMAKE_SOURCE_DIR}/port/missing_station_test.cmake")
+endif()

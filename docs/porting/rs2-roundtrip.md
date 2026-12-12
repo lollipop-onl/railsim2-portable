@@ -17,6 +17,25 @@ train groups in the same fixture. It closes each group before the first
 `Train` block to avoid loading the train plugins. It checks the enabled flag,
 both departure-time words, door state and direction after saving.
 
+## Native saves
+
+The roundtrip harness reuses the IDs that it read from the file. During
+gameplay, new objects can appear and existing ones can disappear. Each
+`CSaveFile::Save` therefore assigns an eight-digit hexadecimal ID on the
+first reference to each object. All writers in that save share the mapping.
+Zero denotes a null reference. Taking just the low 32 bits of an address
+can make a line and a rail connector share an ID on a 64-bit host.
+
+`rs2_sample_jp` uses the actual simulation to save and reopen `ソラ.rs2`.
+It checks that each ID is unique, the steam locomotive's three emitters
+have numeric credits, the edited train name survives, and all five trains
+move in both sessions. The filename exercises a CP932 character whose
+second byte is 0x5c. The filesystem receives the UTF-8 name.
+
+`rs2_missing_station_plugin` runs the roundtrip harness with the station
+directory excluded. It checks the missing-plugin report and permits changes
+only to the missing station IDs.
+
 ## Local
 
 ```bash
