@@ -50,9 +50,10 @@ struct FvfBits {
 	unsigned has_tex1;
 };
 
-const FvfBits kFvf[8] = {
+const FvfBits kFvf[] = {
     {1, 0, 0, 0}, {1, 0, 1, 0}, {0, 0, 0, 0}, {0, 0, 1, 0},
     {0, 0, 1, 1}, {0, 1, 0, 0}, {0, 1, 1, 0}, {0, 1, 1, 1},
+    {0, 0, 0, 0}, // FVF_S: XYZ only
 };
 
 bool decode_key(std::uint64_t key, KeyFields *out) {
@@ -94,7 +95,7 @@ bool decode_key(std::uint64_t key, KeyFields *out) {
 	f.s1_textransform = get(2);
 	f.tci_cam = get(1);
 	(void)bit;
-	if (f.fvf > 7) return false;
+	if (f.fvf >= sizeof(kFvf) / sizeof(kFvf[0])) return false;
 	*out = f;
 	return true;
 }
@@ -148,7 +149,11 @@ layout(location = 1) in float a_rhw;
 #if RS2_FFP_HAS_NORMAL
 layout(location = 2) in vec3 a_normal;
 #endif
+#if RS2_FFP_FVF == 8
+const vec4 a_diffuse = vec4(1.0);
+#else
 layout(location = 3) in vec4 a_diffuse;
+#endif
 #if RS2_FFP_HAS_TEX0
 layout(location = 4) in vec2 a_tex0;
 #endif

@@ -7,11 +7,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace {
 
 const DWORD kFvfs[] = {RS2_FVF_TL, RS2_FVF_TLX, RS2_FVF_L,  RS2_FVF_LX,
-                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2};
+                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2, RS2_FVF_S};
 
 constexpr std::size_t kCap = 8192;
 
@@ -28,7 +29,7 @@ bool each_fvf_nonempty() {
 	rs2_ffp_state_reset();
 	char vs[kCap];
 	char fs[kCap];
-	for (int i = 0; i < 8; ++i) {
+	for (std::size_t i = 0; i < std::size(kFvfs); ++i) {
 		const std::uint64_t key = rs2_ffp_shader_key(kFvfs[i]);
 		if (!expect(key != 0, "fvf key")) return false;
 		std::memset(vs, 0, sizeof(vs));
@@ -42,7 +43,7 @@ bool each_fvf_nonempty() {
 		            "version"))
 			return false;
 		char fvf_def[32];
-		std::snprintf(fvf_def, sizeof(fvf_def), "#define RS2_FFP_FVF %d", i);
+		std::snprintf(fvf_def, sizeof(fvf_def), "#define RS2_FFP_FVF %zu", i);
 		if (!expect(contains(vs, fvf_def) && contains(fs, fvf_def), "fvf define"))
 			return false;
 	}
@@ -202,12 +203,6 @@ bool unknown_fails() {
 	            "idx 15"))
 		return false;
 	rs2_ffp_state_reset();
-	if (!expect(rs2_ffp_shader_key(RS2_FVF_S) == 0, "FVF_S key")) return false;
-	if (!expect(!rs2_ffp_glsl_for_key(rs2_ffp_shader_key(RS2_FVF_S), vs,
-	                                  sizeof(vs), fs, sizeof(fs)),
-	            "FVF_S glsl"))
-		return false;
-
 	const std::uint64_t key = rs2_ffp_shader_key(RS2_FVF_NX);
 	char tiny[8];
 	if (!expect(!rs2_ffp_glsl_for_key(key, tiny, sizeof(tiny), fs, sizeof(fs)),

@@ -24,6 +24,11 @@ void apply_init_defaults(Rs2FfpSnapshot *s) {
 	s->rs.zenable = TRUE;
 	s->rs.zwrite = TRUE;
 	s->rs.zfunc = D3DCMP_LESSEQUAL;
+	s->rs.stencilenable = FALSE;
+	s->rs.stencilfunc = D3DCMP_ALWAYS;
+	s->rs.stencilref = 0;
+	s->rs.stencilmask = s->rs.stencilwritemask = 0xffffffffu;
+	s->rs.stencilfail = s->rs.stencilzfail = s->rs.stencilpass = D3DSTENCILOP_KEEP;
 	s->rs.alphatest = FALSE;
 	s->rs.alphafunc = D3DCMP_ALWAYS;
 	s->rs.alpharef = 0;
@@ -115,12 +120,14 @@ unsigned fvf_index(DWORD fvf) {
 		return 6;
 	case RS2_FVF_NX2:
 		return 7;
+	case RS2_FVF_S:
+		return 8;
 	default:
 		return 0xF;
 	}
 }
 
-bool depth_func(DWORD cmp, Rs2FfpDepthFunc *out) {
+bool compare_func(DWORD cmp, Rs2FfpDepthFunc *out) {
 	switch (cmp) {
 	case D3DCMP_LESSEQUAL:
 		*out = RS2_FFP_DEPTH_LEQUAL;
@@ -130,6 +137,16 @@ bool depth_func(DWORD cmp, Rs2FfpDepthFunc *out) {
 		return true;
 	default:
 		return false;
+	}
+}
+
+bool stencil_op(DWORD op, Rs2FfpStencilOp *out) {
+	switch (op) {
+	case D3DSTENCILOP_KEEP: *out = RS2_FFP_STENCIL_KEEP; return true;
+	case D3DSTENCILOP_REPLACE: *out = RS2_FFP_STENCIL_REPLACE; return true;
+	case D3DSTENCILOP_INCR: *out = RS2_FFP_STENCIL_INCR_WRAP; return true;
+	case D3DSTENCILOP_DECR: *out = RS2_FFP_STENCIL_DECR_WRAP; return true;
+	default: return false;
 	}
 }
 
@@ -161,11 +178,22 @@ bool rs2_ffp_raster_state(const Rs2FfpRs &rs, const D3DVIEWPORT8 &viewport,
 
 	r.depth_test = rs.zenable != FALSE;
 	r.depth_func = RS2_FFP_DEPTH_LEQUAL;
-	if (r.depth_test && !depth_func(rs.zfunc, &r.depth_func)) {
+	if (r.depth_test && !compare_func(rs.zfunc, &r.depth_func)) {
 		(void)unknown_fail("D3DRS_ZFUNC", rs.zfunc);
 		return false;
 	}
 	r.depth_write = rs.zwrite != FALSE;
+
+	r.stencil_test = rs.stencilenable != FALSE;
+	if (r.stencil_test) {
+		if (!compare_func(rs.stencilfunc, &r.stencil_func) ||
+		    !stencil_op(rs.stencilfail, &r.stencil_fail) ||
+		    !stencil_op(rs.stencilzfail, &r.stencil_zfail) ||
+		    !stencil_op(rs.stencilpass, &r.stencil_pass)) return false;
+		r.stencil_ref = static_cast<unsigned>(rs.stencilref);
+		r.stencil_mask = static_cast<unsigned>(rs.stencilmask);
+		r.stencil_write_mask = static_cast<unsigned>(rs.stencilwritemask);
+	}
 
 	r.blend = rs.alphablend != FALSE;
 	r.blend_src = RS2_FFP_BLEND_ONE;
@@ -253,6 +281,30 @@ HRESULT rs2_ffp_set_render_state(D3DRENDERSTATETYPE type, DWORD value) {
 	case D3DRS_ZFUNC:
 		g_snap.rs.zfunc = value;
 		return S_OK;
+	case D3DRS_STENCILENABLE:
+		g_snap.rs.stencilenable = value;
+		return S_OK;
+	case D3DRS_STENCILFUNC:
+		g_snap.rs.stencilfunc = value;
+		return S_OK;
+	case D3DRS_STENCILREF:
+		g_snap.rs.stencilref = value;
+		return S_OK;
+	case D3DRS_STENCILMASK:
+		g_snap.rs.stencilmask = value;
+		return S_OK;
+	case D3DRS_STENCILWRITEMASK:
+		g_snap.rs.stencilwritemask = value;
+		return S_OK;
+	case D3DRS_STENCILFAIL:
+		g_snap.rs.stencilfail = value;
+		return S_OK;
+	case D3DRS_STENCILZFAIL:
+		g_snap.rs.stencilzfail = value;
+		return S_OK;
+	case D3DRS_STENCILPASS:
+		g_snap.rs.stencilpass = value;
+		return S_OK;
 	case D3DRS_ALPHATESTENABLE:
 		g_snap.rs.alphatest = value;
 		return S_OK;
@@ -329,6 +381,30 @@ HRESULT rs2_ffp_get_render_state(D3DRENDERSTATETYPE type, DWORD *value) {
 		return S_OK;
 	case D3DRS_ZFUNC:
 		*value = g_snap.rs.zfunc;
+		return S_OK;
+	case D3DRS_STENCILENABLE:
+		*value = g_snap.rs.stencilenable;
+		return S_OK;
+	case D3DRS_STENCILFUNC:
+		*value = g_snap.rs.stencilfunc;
+		return S_OK;
+	case D3DRS_STENCILREF:
+		*value = g_snap.rs.stencilref;
+		return S_OK;
+	case D3DRS_STENCILMASK:
+		*value = g_snap.rs.stencilmask;
+		return S_OK;
+	case D3DRS_STENCILWRITEMASK:
+		*value = g_snap.rs.stencilwritemask;
+		return S_OK;
+	case D3DRS_STENCILFAIL:
+		*value = g_snap.rs.stencilfail;
+		return S_OK;
+	case D3DRS_STENCILZFAIL:
+		*value = g_snap.rs.stencilzfail;
+		return S_OK;
+	case D3DRS_STENCILPASS:
+		*value = g_snap.rs.stencilpass;
 		return S_OK;
 	case D3DRS_ALPHATESTENABLE:
 		*value = g_snap.rs.alphatest;
@@ -562,7 +638,7 @@ Rs2FfpFog rs2_ffp_linear_fog(const Rs2FfpRs &rs) {
 
 std::uint64_t rs2_ffp_shader_key(DWORD fvf) {
 	const unsigned idx = fvf_index(fvf);
-	if (idx > 7) return 0;
+	if (idx == 0xF) return 0;
 
 	const Rs2FfpRs &rs = g_snap.rs;
 	const Rs2FfpTexStage &s0 = g_snap.stage[0];

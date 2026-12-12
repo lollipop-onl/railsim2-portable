@@ -19,6 +19,14 @@ struct Rs2AudioPlayRecord {
 	bool spatial;   // CWaveArray temporarily changes svs.f3D at load time
 };
 
+struct Rs2AudioPlacement {
+	float x, y, z;
+	float reference_distance;
+	float rolloff;
+};
+
+Rs2AudioPlacement rs2_audio_placement(const Rs2AudioPlayRecord &source);
+
 // Multiple wheel and UI sounds can overlap while sharing the same PCM.
 struct Rs2AudioSource {
 	Rs2AudioPlayRecord state{};

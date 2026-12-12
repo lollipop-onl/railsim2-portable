@@ -178,6 +178,42 @@ bool focus_text_input() {
 	return ok;
 }
 
+bool shortcut(SDL_Scancode scan, Uint16 mods, int key, int ctrl, int shift = 0) {
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+	SDL_Event ev{};
+	ev.type = SDL_KEYDOWN;
+	ev.key.keysym.scancode = scan;
+	ev.key.keysym.mod = mods;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	ev.type = SDL_KEYUP;
+	ev.key.keysym.mod = 0;
+	if (SDL_PushEvent(&ev) != 1) return false;
+	unsigned char keys[RS2_INPUT_KEY_COUNT];
+	rs2_input_backend_poll_keys(keys);
+	bool ok = expect((!key || keys[key]) &&
+	                 !!keys[DIK_LCONTROL] == (ctrl == DIK_LCONTROL) &&
+	                 !!keys[DIK_RCONTROL] == (ctrl == DIK_RCONTROL) &&
+	                 !!keys[DIK_LSHIFT] == (shift == DIK_LSHIFT) &&
+	                 !!keys[DIK_RSHIFT] == (shift == DIK_RSHIFT), "shortcut modifiers");
+	rs2_input_backend_poll_keys(keys);
+	return expect(!keys[key] && !keys[ctrl] && !keys[shift], "released shortcut") && ok;
+}
+
+bool shortcut_modifiers() {
+	bool ok = shortcut(SDL_SCANCODE_LCTRL, 0, 0, DIK_LCONTROL);
+	ok &= shortcut(SDL_SCANCODE_Z, KMOD_RCTRL, DIK_Z, DIK_RCONTROL);
+#if defined(__APPLE__)
+	ok &= shortcut(SDL_SCANCODE_LGUI, 0, 0, DIK_LCONTROL);
+	ok &= shortcut(SDL_SCANCODE_RGUI, 0, 0, DIK_RCONTROL);
+	ok &= shortcut(SDL_SCANCODE_S, KMOD_LGUI, DIK_S, DIK_LCONTROL);
+	ok &= shortcut(SDL_SCANCODE_F12, KMOD_RGUI | KMOD_LSHIFT, DIK_F12, DIK_RCONTROL, DIK_LSHIFT);
+#else
+	ok &= shortcut(SDL_SCANCODE_LGUI, 0, 0, 0);
+	ok &= shortcut(SDL_SCANCODE_S, KMOD_LGUI, DIK_S, 0);
+#endif
+	return ok;
+}
+
 bool taps_between_frames() {
 	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
 	SDL_Event ev{};
@@ -252,6 +288,7 @@ int main() {
 	ok = quit_survives_a_flood_while_the_game_waits_inactive() && ok;
 	ok = wheel_scrolled_while_inactive_is_not_summed_on_the_first_active_poll() && ok;
 	ok = focus_text_input() && ok;
+	ok = shortcut_modifiers() && ok;
 	ok = taps_between_frames() && ok;
 	ok = window_messages() && ok;
 	SDL_Quit();

@@ -12,6 +12,7 @@
 
 #if RS2_HAVE_SDL2
 
+#include "ffp_window.h"
 #include <SDL.h>
 
 namespace {
@@ -28,10 +29,13 @@ void post_window_event(HWND hwnd, const SDL_WindowEvent &ev) {
 		SDL_GetRelativeMouseState(nullptr, nullptr);
 		PostMessageA(hwnd, WM_ACTIVATEAPP, FALSE, 0);
 		break;
-	case SDL_WINDOWEVENT_SIZE_CHANGED:
-		rs2_msg_set_client_size(hwnd, ev.data1, ev.data2);
-		PostMessageA(hwnd, WM_SIZE, 0, MAKELONG(ev.data1, ev.data2));
+	case SDL_WINDOWEVENT_SIZE_CHANGED: {
+		int w = ev.data1, h = ev.data2;
+		rs2_window_target_size(w, h);
+		rs2_msg_set_client_size(hwnd, w, h);
+		PostMessageA(hwnd, WM_SIZE, 0, MAKELONG(w, h));
 		break;
+	}
 	default:
 		break;
 	}

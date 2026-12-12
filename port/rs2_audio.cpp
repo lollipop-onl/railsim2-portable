@@ -1,5 +1,6 @@
 #include "rs2_audio.h"
 
+#include <cmath>
 #include <memory>
 #include <vector>
 
@@ -8,7 +9,6 @@
 #endif
 
 #if RS2_HAVE_OPENAL
-#include <cmath>
 #include <limits>
 #include <unordered_map>
 #ifdef __APPLE__
@@ -86,10 +86,28 @@ void release_source(Rs2AudioSource *source) {
 	}
 }
 
-void position(ALuint id, const Rs2AudioPlayRecord &s) {
-	// DirectSound faces +Z, OpenAL faces -Z. Scale both ends of the path.
-	const float f = s.spatial ? g_listener.distance_factor : 0.f;
-	alSource3f(id, AL_POSITION, s.x * f, s.y * f, -s.z * f);
+void release_finished() {
+	// SoundEffect one-shots do not poll GetStatus. Their sources would
+	// otherwise occupy mixer slots until the scenery object was removed.
+	auto &sources = g_output->sources;
+	for (auto it = sources.begin(); it != sources.end();) {
+		ALint status = 0;
+		alGetSourcei(it->second, AL_SOURCE_STATE, &status);
+		if (status != AL_STOPPED) {
+			++it;
+			continue;
+		}
+		alDeleteSources(1, &it->second);
+		it->first->state.playing = 0;
+		it = sources.erase(it);
+	}
+}
+
+void place(ALuint id, const Rs2AudioPlayRecord &source) {
+	const auto p = rs2_audio_placement(source);
+	alSource3f(id, AL_POSITION, p.x, p.y, p.z);
+	alSourcef(id, AL_REFERENCE_DISTANCE, p.reference_distance);
+	alSourcef(id, AL_ROLLOFF_FACTOR, p.rolloff);
 }
 
 bool start(Rs2AudioSource *source) {
@@ -101,17 +119,17 @@ bool start(Rs2AudioSource *source) {
 	alGetError();
 	const ALuint buffer = upload(s.buffer);
 	if (!buffer) return false;
+	release_finished();
 	ALuint id = 0;
 	alGenSources(1, &id);
 	if (alGetError() != AL_NO_ERROR) return false;
 	alSourcei(id, AL_BUFFER, buffer);
 	alSourcei(id, AL_LOOPING, s.ms < 0 ? AL_TRUE : AL_FALSE);
 	alSourcei(id, AL_SOURCE_RELATIVE, s.spatial ? AL_FALSE : AL_TRUE);
-	if (!s.spatial) alSourcef(id, AL_ROLLOFF_FACTOR, 0.f);
 	// Apple's OpenAL drops offsets set on an initial source. Keep the source
 	// muted until the seek has been applied to the playing source.
 	alSourcef(id, AL_GAIN, s.ms > 0 ? 0.f : gain(s.volume_db));
-	position(id, s);
+	place(id, s);
 	alSourcePlay(id);
 	if (s.ms > 0) {
 		const auto frame = static_cast<std::uint64_t>(s.ms) * pcm.nSamplesPerSec / 1000;
@@ -157,6 +175,14 @@ Rs2AudioBuffer *mutable_buf(Rs2AudioBufferHandle buf) {
 }
 
 }  // namespace
+
+Rs2AudioPlacement rs2_audio_placement(const Rs2AudioPlayRecord &source) {
+	if (!source.spatial) return {0.f, 0.f, 0.f, 1.f, 0.f};
+	// DirectSound measures minimum distance in world units. The default
+	// one-unit radius must scale with the positions, even at SetListenerSens(10).
+	const float f = g_listener.distance_factor;
+	return {source.x * f, source.y * f, -source.z * f, f, 1.f};
+}
 
 #if defined(RS2_AUDIO_SMOKE)
 unsigned rs2_audio_smoke_source(Rs2AudioSource *source) { return active(source); }
@@ -248,7 +274,10 @@ void Rs2AudioSource::set_pos(float x, float y, float z) {
 	state.y = y;
 	state.z = z;
 #if RS2_HAVE_OPENAL
-	if (const ALuint id = active(this)) position(id, state);
+	if (const ALuint id = active(this)) {
+		const auto p = rs2_audio_placement(state);
+		alSource3f(id, AL_POSITION, p.x, p.y, p.z);
+	}
 #endif
 	g_last = state;
 }
@@ -340,11 +369,12 @@ void rs2_audio_backend_set_listener_dir(float dx, float dy, float dz, float ux,
 }
 
 void rs2_audio_backend_set_listener_sens(float f) {
+	if (!(f > 0.f) || !std::isfinite(f)) return;
 	g_listener.distance_factor = f;
 #if RS2_HAVE_OPENAL
 	if (!g_output) return;
 	rs2_audio_backend_set_listener_pos(g_listener.px, g_listener.py, g_listener.pz);
-	for (const auto &s : g_output->sources) position(s.second, s.first->state);
+	for (const auto &s : g_output->sources) place(s.second, s.first->state);
 #endif
 }
 

@@ -3,9 +3,13 @@ set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
-language="${1:-jp}"
-if [[ $# -gt 1 || ( "$language" != jp && "$language" != en ) ]]; then
-  echo "Usage: $0 [jp|en]" >&2
+language=jp
+if [[ "${1:-}" == jp || "${1:-}" == en ]]; then
+  language="$1"
+  shift
+fi
+if [[ $# -gt 1 || ( $# -eq 1 && "$1" != -win ) ]]; then
+  echo "Usage: $0 [jp|en] [-win]" >&2
   exit 2
 fi
 
@@ -39,4 +43,4 @@ if [[ ! -f "$RS2_DATA_DIR/Language.txt" ]]; then
   exit 1
 fi
 echo "RailSim2 data: $RS2_DATA_DIR"
-exec "$root/build/runtime/railsim2"
+exec "$root/build/runtime/railsim2" "$@"

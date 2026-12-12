@@ -153,6 +153,7 @@ bool rs2_ffp_is_closed(DWORD fvf) {
 	case RS2_FVF_N:
 	case RS2_FVF_NX:
 	case RS2_FVF_NX2:
+	case RS2_FVF_S:
 		return true;
 	default:
 		return false;

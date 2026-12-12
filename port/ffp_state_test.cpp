@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 // Sizes alone would not catch a reorder: Diffuse / Ambient / Specular /
 // Emissive are all D3DCOLORVALUE, so swapping two of them keeps sizeof equal
@@ -49,7 +50,7 @@ struct VtxTL {
 static_assert(sizeof(VtxTL) == 20, "Win32 D3DCOLOR packing");
 
 const DWORD kFvfs[] = {RS2_FVF_TL, RS2_FVF_TLX, RS2_FVF_L,  RS2_FVF_LX,
-                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2};
+                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2, RS2_FVF_S};
 
 bool expect(bool ok, const char *label) {
 	if (!ok) std::fprintf(stderr, "self-test: %s\n", label);
@@ -103,9 +104,6 @@ bool hook_and_unknown_ok() {
 	            "hook tss"))
 		return false;
 
-	if (!expect(dev.SetRenderState(D3DRS_STENCILENABLE, TRUE) != S_OK,
-	            "stencil deferred"))
-		return false;
 	if (!expect(dev.SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_MODULATE) !=
 	                S_OK,
 	            "stage 2 unknown"))
@@ -153,7 +151,7 @@ bool key_toggles_ok() {
 	const std::uint64_t base = rs2_ffp_shader_key(RS2_FVF_NX);
 	if (!expect(base != 0, "base key")) return false;
 	if (!expect(rs2_ffp_shader_key(RS2_FVF_NX) == base, "key stable")) return false;
-	if (!expect(rs2_ffp_shader_key(RS2_FVF_S) == 0, "FVF_S rejected")) return false;
+	if (!expect(rs2_ffp_shader_key(0) == 0, "unknown FVF rejected")) return false;
 
 	if (!expect(rs2_ffp_set_render_state(D3DRS_LIGHTING, FALSE) == S_OK,
 	            "lighting off"))
@@ -217,15 +215,15 @@ bool key_toggles_ok() {
 
 bool fvf_keys_ok() {
 	rs2_ffp_state_reset();
-	std::uint64_t keys[8];
-	for (int i = 0; i < 8; ++i) {
+	std::uint64_t keys[std::size(kFvfs)];
+	for (std::size_t i = 0; i < std::size(kFvfs); ++i) {
 		keys[i] = rs2_ffp_shader_key(kFvfs[i]);
 		if (!expect(keys[i] != 0, "fvf key")) return false;
 		if (!expect(rs2_ffp_shader_key(kFvfs[i]) == keys[i], "fvf key stable"))
 			return false;
 	}
-	for (int i = 0; i < 8; ++i) {
-		for (int j = i + 1; j < 8; ++j) {
+	for (std::size_t i = 0; i < std::size(kFvfs); ++i) {
+		for (std::size_t j = i + 1; j < std::size(kFvfs); ++j) {
 			if (!expect(keys[i] != keys[j], "fvf keys distinct")) return false;
 		}
 	}
@@ -444,6 +442,47 @@ bool raster_depth_ok() {
 	return true;
 }
 
+bool raster_stencil_ok() {
+	rs2_ffp_state_reset();
+	IDirect3DDevice8 dev;
+	Rs2FfpRaster r{};
+	const auto key = rs2_ffp_shader_key(RS2_FVF_S);
+	const struct { DWORD type, initial, value; } settings[] = {
+	    {D3DRS_STENCILENABLE, FALSE, TRUE},
+	    {D3DRS_STENCILFUNC, D3DCMP_ALWAYS, D3DCMP_LESSEQUAL},
+	    {D3DRS_STENCILREF, 0, 1},
+	    {D3DRS_STENCILMASK, 0xffffffffu, 0x0f},
+	    {D3DRS_STENCILWRITEMASK, 0xffffffffu, 0xf0},
+	    {D3DRS_STENCILFAIL, D3DSTENCILOP_KEEP, D3DSTENCILOP_REPLACE},
+	    {D3DRS_STENCILZFAIL, D3DSTENCILOP_KEEP, D3DSTENCILOP_DECR},
+	    {D3DRS_STENCILPASS, D3DSTENCILOP_KEEP, D3DSTENCILOP_INCR},
+	};
+	for (const auto &entry : settings) {
+		DWORD value{};
+		if (!expect(dev.GetRenderState(entry.type, &value) == S_OK && value == entry.initial &&
+		                dev.SetRenderState(entry.type, entry.value) == S_OK, "stencil defaults"))
+			return false;
+	}
+	for (const auto &entry : settings) {
+		DWORD value{};
+		if (!expect(dev.GetRenderState(entry.type, &value) == S_OK && value == entry.value,
+		            "independent stencil state")) return false;
+	}
+	if (!expect(raster_of_current(640, 480, &r) && r.stencil_test &&
+	                r.stencil_func == RS2_FFP_DEPTH_LEQUAL && r.stencil_ref == 1 &&
+	                r.stencil_mask == 0x0f && r.stencil_write_mask == 0xf0 &&
+	                r.stencil_fail == RS2_FFP_STENCIL_REPLACE &&
+	                r.stencil_zfail == RS2_FFP_STENCIL_DECR_WRAP &&
+	                r.stencil_pass == RS2_FFP_STENCIL_INCR_WRAP &&
+	                key == rs2_ffp_shader_key(RS2_FVF_S),
+	            "stencil operates at rasterization without another shader")) return false;
+	if (!expect(dev.SetRenderState(D3DRS_STENCILPASS, 99) == S_OK &&
+	                !raster_of_current(640, 480, &r), "unsupported stencil operation")) return false;
+	return expect(dev.SetRenderState(D3DRS_STENCILENABLE, FALSE) == S_OK &&
+	                  raster_of_current(640, 480, &r) && !r.stencil_test,
+	              "disabled stencil does not affect later draws");
+}
+
 bool raster_blend_ok() {
 	rs2_ffp_state_reset();
 	Rs2FfpRaster r{};
@@ -508,6 +547,7 @@ int self_test() {
 	if (!raster_defaults_ok()) return 1;
 	if (!raster_cull_ok()) return 1;
 	if (!raster_depth_ok()) return 1;
+	if (!raster_stencil_ok()) return 1;
 	if (!raster_blend_ok()) return 1;
 	if (!raster_viewport_ok()) return 1;
 	return 0;

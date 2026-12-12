@@ -15,6 +15,10 @@ void rs2_ime_event(const SDL_Event &event);
 #endif
 std::string rs2_ime_take_commit_cp932();
 
+// Single-line text fields store CP932. SDL owns UTF-8 clipboard text.
+bool rs2_clipboard_copy(const std::string &cp932);
+std::string rs2_clipboard_paste();
+
 // Win32 ImmGetCompositionString dwIndex values used by CEditBox.
 // Same numbers as <imm.h>; stub/imm.h does not define these yet.
 enum {

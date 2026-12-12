@@ -1,5 +1,5 @@
 // Closed D3D8 FVF table, CPU vertex buffers and a shared record ring for
-// DrawPrimitive and DrawPrimitiveUP. FVF_S is deferred and rejected.
+// DrawPrimitive and DrawPrimitiveUP.
 
 #pragma once
 

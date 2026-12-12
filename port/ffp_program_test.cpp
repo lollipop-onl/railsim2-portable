@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 
 namespace {
 
@@ -21,7 +22,7 @@ struct VtxTL {
 static_assert(sizeof(VtxTL) == 20, "Win32 D3DCOLOR packing");
 
 const DWORD kFvfs[] = {RS2_FVF_TL, RS2_FVF_TLX, RS2_FVF_L,  RS2_FVF_LX,
-                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2};
+                       RS2_FVF_LX2, RS2_FVF_N,   RS2_FVF_NX, RS2_FVF_NX2, RS2_FVF_S};
 
 constexpr std::size_t kCap = 8192;
 
@@ -51,12 +52,6 @@ bool intern_unknown_fails() {
 	if (!expect(!rs2_ffp_program_for_key(~0ull, &h) && h == nullptr, "idx 15"))
 		return false;
 	rs2_ffp_state_reset();
-	if (!expect(rs2_ffp_shader_key(RS2_FVF_S) == 0, "FVF_S key")) return false;
-	h = reinterpret_cast<Rs2FfpProgramHandle>(1);
-	if (!expect(!rs2_ffp_program_for_key(rs2_ffp_shader_key(RS2_FVF_S), &h) &&
-	                h == nullptr,
-	            "FVF_S intern"))
-		return false;
 	if (!expect(!rs2_ffp_program_for_key(rs2_ffp_shader_key(RS2_FVF_NX), nullptr),
 	            "null out"))
 		return false;
@@ -67,7 +62,7 @@ bool intern_matches_glsl() {
 	rs2_ffp_state_reset();
 	char vs[kCap];
 	char fs[kCap];
-	for (int i = 0; i < 8; ++i) {
+	for (std::size_t i = 0; i < std::size(kFvfs); ++i) {
 		const std::uint64_t key = rs2_ffp_shader_key(kFvfs[i]);
 		Rs2FfpProgramHandle h = nullptr;
 		if (!expect(rs2_ffp_program_for_key(key, &h) && h != nullptr, "intern fvf"))

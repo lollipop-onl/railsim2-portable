@@ -866,8 +866,14 @@ inline DWORD GetModuleFileName(HMODULE m, LPSTR b, DWORD s) {
 }
 
 #ifndef __argc
-inline int rs2_argc() { return 0; }
-inline char** rs2_argv() { return nullptr; }
+inline int rs2_argument_count = 0;
+inline char** rs2_arguments = nullptr;
+inline void rs2_set_args(int argc, char** argv) {
+  rs2_argument_count = argc;
+  rs2_arguments = argv;
+}
+inline int rs2_argc() { return rs2_argument_count; }
+inline char** rs2_argv() { return rs2_arguments; }
 #define __argc rs2_argc()
 #define __argv rs2_argv()
 #endif

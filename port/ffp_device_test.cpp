@@ -27,9 +27,19 @@ bool expect(bool ok, const char *label) {
 bool set_vertex_shader_ok() {
 	rs2_ffp_up_reset();
 	IDirect3DDevice8 dev;
-	if (!expect(dev.SetVertexShader(RS2_FVF_S) != S_OK, "reject FVF_S"))
+	if (!expect(dev.SetVertexShader(0) != S_OK && !rs2_ffp_current_fvf(),
+	            "reject missing FVF"))
 		return false;
-	if (!expect(rs2_ffp_current_fvf() == 0, "FVF_S leaves fvf")) return false;
+	const float shadow[][3] = {{0, 1, 0}, {1, -1, 0}, {-1, -1, 0}};
+	if (!expect(dev.SetVertexShader(RS2_FVF_S) == S_OK &&
+	                dev.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 1, shadow, sizeof(shadow[0])) == S_OK,
+	            "draw XYZ shadow volume"))
+		return false;
+	const auto *volume = rs2_ffp_up_last();
+	if (!expect(volume && volume->fvf == RS2_FVF_S && volume->bytes == sizeof(shadow) &&
+	                !std::memcmp(volume->vertices, shadow, sizeof(shadow)),
+	            "shadow volume stores positions only"))
+		return false;
 	if (!expect(dev.SetVertexShader(RS2_FVF_TL) == S_OK, "set FVF_TL"))
 		return false;
 	if (!expect(rs2_ffp_current_fvf() == RS2_FVF_TL, "current FVF_TL"))
@@ -70,7 +80,7 @@ bool stream_draws_from_bound_vertices() {
 	const UINT stride = sizeof(VtxTL);
 	IDirect3DVertexBuffer8 *vb = nullptr;
 	if (!expect(FAILED(dev.CreateVertexBuffer(0, 0, RS2_FVF_TL, D3DPOOL_MANAGED, &vb)) &&
-	                FAILED(dev.CreateVertexBuffer(sizeof(verts), 0, RS2_FVF_S,
+	                FAILED(dev.CreateVertexBuffer(sizeof(verts), 0, 0,
 	                                              D3DPOOL_MANAGED, &vb)) && !vb,
 	            "reject empty or unsupported vertex buffers"))
 		return false;

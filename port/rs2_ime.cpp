@@ -9,6 +9,7 @@
 #include <string>
 
 #if RS2_HAVE_SDL2
+#include "ffp_window.h"
 #include <SDL.h>
 #endif
 
@@ -17,6 +18,9 @@ namespace {
 std::string g_composition_utf8;
 std::string g_result_utf8;
 std::string g_commits;
+#if !RS2_HAVE_SDL2
+std::string g_test_clipboard;
+#endif
 bool g_editing = false;
 int g_open = 0;
 
@@ -32,6 +36,33 @@ int copy_cp932(const std::string &utf8, void *buf, unsigned buf_size) {
 }
 
 }  // namespace
+
+bool rs2_clipboard_copy(const std::string &cp932) {
+	if (cp932.empty()) return false;
+	const auto utf8 = rs2_cp932_to_utf8(cp932.c_str());
+	if (rs2_utf8_to_cp932_lossless(utf8.c_str()) != cp932) return false;
+#if RS2_HAVE_SDL2
+	return SDL_SetClipboardText(utf8.c_str()) == 0;
+#else
+	g_test_clipboard = utf8;
+	return true;
+#endif
+}
+
+std::string rs2_clipboard_paste() {
+#if RS2_HAVE_SDL2
+	char *text = SDL_GetClipboardText();
+	if (!text) return {};
+	std::string utf8(text);
+	SDL_free(text);
+#else
+	std::string utf8 = g_test_clipboard;
+#endif
+	const auto end = utf8.find_first_of("\r\n");
+	if (end != std::string::npos) utf8.resize(end);
+	std::replace(utf8.begin(), utf8.end(), '\t', ' ');
+	return rs2_utf8_to_cp932_lossless(utf8.c_str());
+}
 
 void rs2_ime_backend_reset() {
 	g_composition_utf8.clear();
@@ -81,6 +112,9 @@ void rs2_ime_stop() {
 void rs2_ime_set_position(int x, int y, int height) {
 #if RS2_HAVE_SDL2
 	if (g_editing && SDL_WasInit(SDL_INIT_VIDEO)) {
+		const auto fit = rs2_window_client();
+		fit.to_window(x, y);
+		if (fit.h) height = std::max(1, height * fit.h / fit.height);
 		SDL_Rect rect{x, y, 1, height};
 		SDL_SetTextInputRect(&rect);
 	}

@@ -105,11 +105,13 @@ typedef DWORD D3DTEXTURETRANSFORMFLAGS;
 #define D3DRS_FOGVERTEXMODE 140
 #define D3DRS_FOGDENSITY 38
 #define D3DRS_STENCILENABLE 52
+#define D3DRS_STENCILFAIL 53
+#define D3DRS_STENCILZFAIL 54
+#define D3DRS_STENCILPASS 55
+#define D3DRS_STENCILFUNC 56
 #define D3DRS_STENCILREF 57
-#define D3DRS_STENCILFUNC 55
-#define D3DRS_STENCILPASS 58
-#define D3DRS_STENCILFAIL 56
-#define D3DRS_STENCILZFAIL 59
+#define D3DRS_STENCILMASK 58
+#define D3DRS_STENCILWRITEMASK 59
 #define D3DRS_TEXTUREFACTOR 60
 #define D3DRS_COLORVERTEX 141
 
@@ -184,8 +186,6 @@ typedef DWORD D3DTEXTURETRANSFORMFLAGS;
 #define D3DRS_ZFUNC 23
 #define D3DRS_DIFFUSEMATERIALSOURCE 145
 #define D3DRS_AMBIENTMATERIALSOURCE 147
-#define D3DRS_STENCILWRITEMASK 58
-#define D3DRS_STENCILMASK 54
 #define D3DMCS_MATERIAL 0
 #define D3DMCS_COLOR1 1
 #define D3DLOCK_READONLY 0x00000010L
@@ -361,7 +361,7 @@ HRESULT rs2_ffp_set_fvf(DWORD fvf);
 
 // Device wire (#120). GL/SDL failures are ignored; HRESULT stays the CPU result.
 void rs2_ffp_gl_try_after_up();
-void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z);
+void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z, DWORD stencil);
 void rs2_ffp_window_try_present();
 
 // Called before swapping the back buffer on every Present on a device CreateDevice returned, with the
@@ -430,9 +430,9 @@ struct IDirect3DDevice8 : IUnknown {
   HRESULT LightEnable(DWORD index, BOOL enabled) {
     return rs2_ffp_light_enable(index, enabled);
   }
-  HRESULT Clear(DWORD, const void *, DWORD flags, D3DCOLOR color, float z, DWORD) {
+  HRESULT Clear(DWORD, const void *, DWORD flags, D3DCOLOR color, float z, DWORD stencil) {
     ++rs2_clears;
-    rs2_ffp_gl_try_clear(flags, color, z);
+    rs2_ffp_gl_try_clear(flags, color, z, stencil);
     return S_OK;
   }
   HRESULT SetTexture(DWORD, IDirect3DTexture8*);

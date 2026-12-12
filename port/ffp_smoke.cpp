@@ -43,7 +43,7 @@ bool pixel(const char *label, int x, int y, Color expected) {
 
 bool link_programs() {
 	const DWORD formats[] = {RS2_FVF_TL, RS2_FVF_TLX, RS2_FVF_L, RS2_FVF_LX,
-	                         RS2_FVF_LX2, RS2_FVF_N, RS2_FVF_NX, RS2_FVF_NX2};
+	                         RS2_FVF_LX2, RS2_FVF_N, RS2_FVF_NX, RS2_FVF_NX2, RS2_FVF_S};
 	for (DWORD fvf : formats) {
 		Rs2FfpProgramHandle handle = nullptr;
 		unsigned name = 0;
@@ -204,6 +204,77 @@ bool lighting_and_fog(IDirect3DDevice8 &dev) {
 	       draw("saturated table fog", 0x224466);
 }
 
+bool stencil_pixel(int x, unsigned expected) {
+	unsigned char value = 0;
+	glReadPixels(x, 240, 1, 1, GL_STENCIL_INDEX, GL_UNSIGNED_BYTE, &value);
+	const GLenum error = glGetError();
+	if (error == GL_NO_ERROR && value == expected) return true;
+	std::fprintf(stderr, "rs2_ffp_smoke: stencil x=%d expected %u, got %u, GL error 0x%x\n",
+	             x, expected, static_cast<unsigned>(value), error);
+	return false;
+}
+
+bool shadow_volume(IDirect3DDevice8 &dev) {
+	rs2_ffp_state_reset();
+	// The front face is visible across the receiver at z=0.5. The back
+	// face passes depth only on the left, cancelling the front face there.
+	const float faces[][3] = {
+	    {0, 1, 0.25f}, {1, -1, 0.25f}, {-1, -1, 0.25f},
+	    {0, 1, 0.50f}, {-1, -1, 0.25f}, {1, -1, 0.75f},
+	};
+	auto volume = [&]() {
+		return dev.DrawPrimitiveUP(D3DPT_TRIANGLELIST, 2, faces, sizeof(faces[0])) == S_OK;
+	};
+	if (dev.Clear(0, nullptr, D3DCLEAR_TARGET | D3DCLEAR_ZBUFFER | D3DCLEAR_STENCIL,
+	              0xffff00ff, 0.5f, 0) != S_OK || dev.SetVertexShader(RS2_FVF_S) != S_OK)
+		return false;
+	dev.SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+	dev.SetRenderState(D3DRS_STENCILENABLE, TRUE);
+	dev.SetRenderState(D3DRS_STENCILFUNC, D3DCMP_ALWAYS);
+	dev.SetRenderState(D3DRS_STENCILREF, 1);
+	dev.SetRenderState(D3DRS_STENCILMASK, 0xffffffff);
+	dev.SetRenderState(D3DRS_STENCILWRITEMASK, 0xffffffff);
+	dev.SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_INCR);
+	dev.SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO);
+	dev.SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+	// Two overlapping volumes should darken the receiver only once.
+	if (!volume() || !volume() || !stencil_pixel(240, 2) || !stencil_pixel(400, 2))
+		return false;
+	dev.SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_DECR);
+	dev.SetRenderState(D3DRS_CULLMODE, D3DCULL_CW);
+	if (!volume() || !volume() || !stencil_pixel(240, 0) || !stencil_pixel(400, 2) ||
+	    !pixel("volume leaves RGB intact", 400, 240, 0xff00ff)) return false;
+
+	// The sample's silhouettes also count down from zero. Saturating math
+	// would make those shadows disappear.
+	if (!volume() || !stencil_pixel(240, 255)) return false;
+	dev.SetRenderState(D3DRS_CULLMODE, D3DCULL_CCW);
+	dev.SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_INCR);
+	if (!volume() || !stencil_pixel(240, 0) || !stencil_pixel(400, 3)) return false;
+	dev.SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+	dev.SetRenderState(D3DRS_ZENABLE, FALSE);
+	dev.SetRenderState(D3DRS_STENCILFUNC, D3DCMP_LESSEQUAL);
+	dev.SetRenderState(D3DRS_STENCILPASS, D3DSTENCILOP_KEEP);
+	dev.SetRenderState(D3DRS_STENCILWRITEMASK, 0);
+	dev.SetRenderState(D3DRS_SRCBLEND, D3DBLEND_SRCALPHA);
+	dev.SetRenderState(D3DRS_DESTBLEND, D3DBLEND_INVSRCALPHA);
+	const VtxTL screen[] = {
+	    {-0.5f, 479.5f, 0, 1, 0x80000000}, {-0.5f, -0.5f, 0, 1, 0x80000000},
+	    {639.5f, -0.5f, 0, 1, 0x80000000}, {639.5f, 479.5f, 0, 1, 0x80000000},
+	};
+	if (dev.SetVertexShader(RS2_FVF_TL) != S_OK ||
+	    dev.DrawPrimitiveUP(D3DPT_TRIANGLEFAN, 2, screen, sizeof(VtxTL)) != S_OK ||
+	    !pixel("sunlit", 240, 240, 0xff00ff) || !pixel("shadow", 400, 240, 0x7f007f))
+		return false;
+	dev.SetRenderState(D3DRS_ZENABLE, TRUE);
+	dev.SetRenderState(D3DRS_STENCILENABLE, FALSE);
+	dev.SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+	return dev.Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1, 7) == S_OK && stencil_pixel(240, 7) &&
+	       dev.Clear(0, nullptr, D3DCLEAR_STENCIL, 0, 1, 0) == S_OK && stencil_pixel(400, 0) &&
+	       draw_triangle(dev, 0.75f, 0xff00ffff) && pixel("depth retained", 370, 240, 0x7f007f) &&
+	       draw_triangle(dev, 0.4f, 0xff00ffff) && pixel("stencil off", 370, 240, 0x00ffff);
+}
+
 bool run() {
 	rs2_ffp_state_reset();
 	Rs2FfpWindowHandle window = nullptr;
@@ -216,7 +287,7 @@ bool run() {
 	IDirect3DDevice8 dev;
 	const D3DVIEWPORT8 vp = {0, 0, kWidth, kHeight, 0.0f, 1.0f};
 	if (dev.SetViewport(&vp) != S_OK || !link_programs() || !depth_and_color(dev) ||
-	    !textured_pixels(dev) || !lighting_and_fog(dev)) {
+	    !textured_pixels(dev) || !lighting_and_fog(dev) || !shadow_volume(dev)) {
 		std::fprintf(stderr, "rs2_ffp_smoke: rendering failed\n");
 		rs2_ffp_window_destroy(window);
 		return false;

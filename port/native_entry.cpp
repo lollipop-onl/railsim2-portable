@@ -51,7 +51,8 @@ bool use_quit_after(const char *value) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char **argv) {
+	rs2_set_args(argc, argv);
 	if (const char *dir = std::getenv("RS2_DATA_DIR")) {
 		if (!use_data_dir(dir)) return 1;
 	}

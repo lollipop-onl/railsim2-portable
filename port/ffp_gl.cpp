@@ -2,6 +2,7 @@
 // points are runtime-only.
 
 #include "ffp_gl.h"
+#include "ffp_window.h"
 
 #include "ffp_state.h"
 
@@ -278,10 +279,29 @@ void gl_toggle(GLenum cap, bool on) {
 		glDisable(cap);
 }
 
+GLenum gl_stencil_op(Rs2FfpStencilOp op) {
+	switch (op) {
+	case RS2_FFP_STENCIL_KEEP: return GL_KEEP;
+	case RS2_FFP_STENCIL_REPLACE: return GL_REPLACE;
+	case RS2_FFP_STENCIL_INCR_WRAP: return GL_INCR_WRAP;
+	case RS2_FFP_STENCIL_DECR_WRAP: return GL_DECR_WRAP;
+	}
+	return GL_KEEP;
+}
+
 void apply_raster(const Rs2FfpRaster &r) {
 	gl_toggle(GL_DEPTH_TEST, r.depth_test);
 	glDepthFunc(r.depth_func == RS2_FFP_DEPTH_ALWAYS ? GL_ALWAYS : GL_LEQUAL);
 	glDepthMask(r.depth_write ? GL_TRUE : GL_FALSE);
+
+	gl_toggle(GL_STENCIL_TEST, r.stencil_test);
+	if (r.stencil_test) {
+		glStencilMask(r.stencil_write_mask);
+		glStencilFunc(r.stencil_func == RS2_FFP_DEPTH_ALWAYS ? GL_ALWAYS : GL_LEQUAL,
+		              static_cast<GLint>(r.stencil_ref), r.stencil_mask);
+		glStencilOp(gl_stencil_op(r.stencil_fail), gl_stencil_op(r.stencil_zfail),
+		            gl_stencil_op(r.stencil_pass));
+	}
 
 	gl_toggle(GL_BLEND, r.blend);
 	glBlendFunc(gl_blend_factor(r.blend_src), gl_blend_factor(r.blend_dst));
@@ -295,16 +315,10 @@ void apply_raster(const Rs2FfpRaster &r) {
 	glDepthRange(static_cast<double>(r.depth_near), static_cast<double>(r.depth_far));
 }
 
-// The default framebuffer's size is window-system state; core GL has no query
-// for it, so without SDL there is no render target to map the viewport onto.
 bool current_target_size(unsigned *w, unsigned *h) {
 #if RS2_HAVE_SDL2
-	SDL_Window *win = SDL_GL_GetCurrentWindow();
-	if (!win) return false;
-	int dw = 0;
-	int dh = 0;
-	SDL_GL_GetDrawableSize(win, &dw, &dh);
-	if (dw <= 0 || dh <= 0) return false;
+	int dw, dh;
+	if (!rs2_window_target_size(dw, dh)) return false;
 	*w = static_cast<unsigned>(dw);
 	*h = static_cast<unsigned>(dh);
 	return true;
@@ -573,11 +587,12 @@ void rs2_ffp_gl_try_after_up() {
 	(void)rs2_ffp_gl_draw(rec);
 }
 
-void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z) {
+void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z, DWORD stencil) {
 #if !RS2_HAVE_OPENGL
 	(void)flags;
 	(void)color;
 	(void)z;
+	(void)stencil;
 #else
 	if (!has_current_gl_context()) return;
 	GLbitfield mask = 0;
@@ -594,6 +609,12 @@ void rs2_ffp_gl_try_clear(DWORD flags, D3DCOLOR color, float z) {
 		glDepthMask(GL_TRUE);
 		glClearDepth(static_cast<double>(z));
 		mask |= GL_DEPTH_BUFFER_BIT;
+	}
+	if (flags & D3DCLEAR_STENCIL) {
+		// Clear the entire stencil plane even after a masked draw.
+		glStencilMask(~0u);
+		glClearStencil(static_cast<GLint>(stencil));
+		mask |= GL_STENCIL_BUFFER_BIT;
 	}
 	if (mask != 0) glClear(mask);
 #endif

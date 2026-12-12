@@ -1,5 +1,5 @@
 // M3 core D3DRS / D3DTSS shadow + FVF+state shader key (#80, parent #5).
-// No GLSL / GL. Deferrable stencil / flare / particle / FVF_S stay rejected.
+// No GLSL / GL dependency.
 
 #pragma once
 
@@ -33,6 +33,14 @@ struct Rs2FfpRs {
 	DWORD zenable;
 	DWORD zwrite;
 	DWORD zfunc;
+	DWORD stencilenable;
+	DWORD stencilfunc;
+	DWORD stencilref;
+	DWORD stencilmask;
+	DWORD stencilwritemask;
+	DWORD stencilfail;
+	DWORD stencilzfail;
+	DWORD stencilpass;
 	DWORD alphatest;
 	DWORD alphafunc;
 	DWORD alpharef;
@@ -106,6 +114,13 @@ HRESULT rs2_ffp_set_material(const void *material);
 
 enum Rs2FfpDepthFunc { RS2_FFP_DEPTH_LEQUAL, RS2_FFP_DEPTH_ALWAYS };
 
+enum Rs2FfpStencilOp {
+	RS2_FFP_STENCIL_KEEP,
+	RS2_FFP_STENCIL_REPLACE,
+	RS2_FFP_STENCIL_INCR_WRAP,
+	RS2_FFP_STENCIL_DECR_WRAP,
+};
+
 enum Rs2FfpBlendFactor {
 	RS2_FFP_BLEND_ZERO,
 	RS2_FFP_BLEND_ONE,
@@ -124,6 +139,10 @@ struct Rs2FfpRaster {
 	bool depth_test;
 	Rs2FfpDepthFunc depth_func;
 	bool depth_write;
+	bool stencil_test;
+	Rs2FfpDepthFunc stencil_func;
+	unsigned stencil_ref, stencil_mask, stencil_write_mask;
+	Rs2FfpStencilOp stencil_fail, stencil_zfail, stencil_pass;
 	bool blend;
 	Rs2FfpBlendFactor blend_src;
 	Rs2FfpBlendFactor blend_dst;

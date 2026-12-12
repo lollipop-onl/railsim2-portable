@@ -81,6 +81,10 @@ void init_scancode_map() {
 	g_scan_to_dik[SDL_SCANCODE_PAGEDOWN] = DIK_NEXT;
 	g_scan_to_dik[SDL_SCANCODE_DELETE] = DIK_DELETE;
 	g_scan_to_dik[SDL_SCANCODE_RCTRL] = DIK_RCONTROL;
+#if defined(__APPLE__)
+	g_scan_to_dik[SDL_SCANCODE_LGUI] = DIK_LCONTROL;
+	g_scan_to_dik[SDL_SCANCODE_RGUI] = DIK_RCONTROL;
+#endif
 	g_scan_to_dik[SDL_SCANCODE_RALT] = DIK_RALT;
 	g_scan_to_dik[SDL_SCANCODE_KP_0] = DIK_NUMPAD0;
 	g_scan_to_dik[SDL_SCANCODE_KP_1] = DIK_NUMPAD1;
@@ -160,8 +164,19 @@ void rs2_input_backend_poll_keys(unsigned char out[RS2_INPUT_KEY_COUNT]) {
 	}
 	drain_presses(SDL_KEYDOWN, SDL_KEYUP, [&](const SDL_Event &ev) {
 		const unsigned scan = ev.key.keysym.scancode;
-		if (!ev.key.repeat && scan < SDL_NUM_SCANCODES && g_scan_to_dik[scan])
-			out[g_scan_to_dik[scan]] = RS2_INPUT_DOWN;
+		if (ev.key.repeat || scan >= SDL_NUM_SCANCODES || !g_scan_to_dik[scan]) return;
+		out[g_scan_to_dik[scan]] = RS2_INPUT_DOWN;
+		// The modifier may have been held in the previous frame and
+		// released after this keydown, before SDL_GetKeyboardState.
+		const auto mods = ev.key.keysym.mod;
+		if (mods & KMOD_LCTRL) out[DIK_LCONTROL] = RS2_INPUT_DOWN;
+		if (mods & KMOD_RCTRL) out[DIK_RCONTROL] = RS2_INPUT_DOWN;
+#if defined(__APPLE__)
+		if (mods & KMOD_LGUI) out[DIK_LCONTROL] = RS2_INPUT_DOWN;
+		if (mods & KMOD_RGUI) out[DIK_RCONTROL] = RS2_INPUT_DOWN;
+#endif
+		if (mods & KMOD_LSHIFT) out[DIK_LSHIFT] = RS2_INPUT_DOWN;
+		if (mods & KMOD_RSHIFT) out[DIK_RSHIFT] = RS2_INPUT_DOWN;
 	});
 	rs2_ime_poll();
 }
@@ -181,7 +196,18 @@ void rs2_input_backend_poll_mouse(unsigned char btn[RS2_INPUT_BTN_COUNT],
 		btn[2] = static_cast<unsigned char>(RS2_INPUT_DOWN);
 	}
 	if (wheel_delta) *wheel_delta = drain_wheel();
+	const auto fit = rs2_window_client();
+	if (fit.w && !g_capture) {
+		int x, y;
+		read_client_cursor(ffp_sdl_window(), &x, &y);
+		if (!fit.to_game(x, y)) {
+			std::memset(btn, 0, RS2_INPUT_BTN_COUNT);
+			if (wheel_delta) *wheel_delta = 0;
+		}
+	}
 	drain_presses(SDL_MOUSEBUTTONDOWN, SDL_MOUSEBUTTONUP, [&](const SDL_Event &ev) {
+		int x = ev.button.x, y = ev.button.y;
+		if (fit.w && !g_capture && !fit.to_game(x, y)) return;
 		switch (ev.button.button) {
 		case SDL_BUTTON_LEFT: btn[0] = RS2_INPUT_DOWN; break;
 		case SDL_BUTTON_RIGHT: btn[1] = RS2_INPUT_DOWN; break;
@@ -202,8 +228,9 @@ void rs2_input_backend_get_cursor(int *x, int *y) {
 			g_cur_y += dy;
 		} else {
 			read_client_cursor(win, &g_cur_x, &g_cur_y);
+			const bool inside = rs2_window_client().to_game(g_cur_x, g_cur_y);
 			// The game draws its own cursor in the client area.
-			SDL_ShowCursor(SDL_GetMouseFocus() == win ? SDL_DISABLE : SDL_ENABLE);
+			SDL_ShowCursor(inside && SDL_GetMouseFocus() == win ? SDL_DISABLE : SDL_ENABLE);
 		}
 	}
 	if (x) *x = g_cur_x;
@@ -214,8 +241,10 @@ void rs2_input_backend_set_cursor(int x, int y) {
 	g_cur_x = x;
 	g_cur_y = y;
 	SDL_Window *win = ffp_sdl_window();
-	if (win && !g_relative && SDL_GetKeyboardFocus() == win)
+	if (win && !g_relative && SDL_GetKeyboardFocus() == win) {
+		rs2_window_client().to_window(x, y);
 		SDL_WarpMouseInWindow(win, x, y);
+	}
 }
 
 void rs2_input_backend_capture(bool enabled, int x, int y) {

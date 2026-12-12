@@ -61,7 +61,7 @@ HRESULT rs2_d3d8_create_device(D3DPRESENT_PARAMETERS *params, IDirect3DDevice8 *
 	const bool null_device = null_device_requested();
 	if (!null_device) {
 #if RS2_HAVE_SDL2 && RS2_HAVE_OPENGL
-		if (!rs2_ffp_window_create(width, height, "RailSim2", &window)) {
+		if (!rs2_ffp_window_create(width, height, "RailSim2", &window, !params->Windowed)) {
 			return D3DERR_NOTAVAILABLE;
 		}
 #else
